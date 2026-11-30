@@ -872,6 +872,21 @@ main{
 }
 .signup-form button:active{transform:scale(0.97);}
 .signup-note{font-size:11px;color:var(--on-dark-soft);margin-top:10px;}
+/* ── PLAN-YOUR-WEEK NEWSLETTER LINE ── one quiet line under the first day's
+   events. Capped by nlNudgeEligible(): once per visit, 4+ days between showings,
+   3 showings max, gone for good after a dismiss or a sign-up. */
+.nl-nudge{margin:4px 0 14px;padding:10px 2px 0;border-top:1px dashed var(--fog);font-family:'DM Sans',sans-serif;}
+.nl-nudge-row{display:flex;align-items:center;gap:10px;}
+.nl-nudge-text{flex:1;min-width:0;font-size:13px;line-height:1.4;color:var(--ink-soft);}
+.nl-nudge-btn{flex-shrink:0;font:inherit;font-size:12.5px;font-weight:600;padding:7px 14px;min-height:36px;border-radius:100px;border:1px solid var(--sky);background:none;color:var(--sky);cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.nl-nudge-close{flex-shrink:0;width:36px;height:36px;margin-right:-6px;border:0;background:none;color:var(--ink-soft);display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.nl-nudge-form{display:flex;gap:8px;margin-top:10px;}
+.nl-nudge-form[hidden]{display:none;}
+.nl-nudge-form input{flex:1;min-width:0;padding:9px 12px;border-radius:9px;border:1px solid var(--fog);background:var(--cream);color:var(--ink);font:inherit;font-size:14px;}
+.nl-nudge-form button{flex-shrink:0;font:inherit;font-size:13px;font-weight:600;padding:9px 16px;border-radius:9px;border:0;background:var(--sky);color:var(--on-fill);cursor:pointer;}
+.nl-nudge-note{font-size:12px;color:var(--ink-soft);margin-top:6px;}
+.nl-nudge-note:empty{display:none;}
+.nl-nudge-btn:focus-visible,.nl-nudge-close:focus-visible,.nl-nudge-form button:focus-visible,.nl-nudge-form input:focus-visible{outline:2px solid var(--sky);outline-offset:2px;}
 
 /* ── RELEASE NOTES ── */
 
@@ -2401,6 +2416,9 @@ function renderFeed(){
       // finishes and before the next day heading starts. Not repeated
       // per day -- one quiet placement per feed load, not an ad slot.
       if(lastHeading!==null && !affiliateInserted){
+        // Plan-your-week newsletter line closes the first day, above the
+        // affiliate closer. nlNudgeEligible() holds the frequency cap.
+        if(!activeSearch && activeRegion!=="denver" && nlNudgeEligible()) feed.appendChild(buildNlNudge());
         feed.appendChild(renderAffiliateCloserCard());
         affiliateInserted=true;
       }
@@ -2549,6 +2567,118 @@ function renderHikes(){
   });
 }
 
+// ── PLAN-YOUR-WEEK NEWSLETTER LINE ── Holly's rule: nobody should feel
+// nudged to death. So the line shows at most once per visit (it stays put
+// through re-renders in that visit), then waits NL_NUDGE_GAP_DAYS before it
+// can come back, stops after NL_NUDGE_MAX_SHOWS showings, and is gone for good
+// once dismissed or once this device signs up (either form). It skips visits
+// from the newsletter itself, the Denver metro view (the newsletter is
+// Boulder-area only), searches, and any visit where the new-area card shows.
+// It only counts as shown once it is actually on screen; if the main
+// "Want this in your inbox?" box is on screen at that moment it stands down.
+const NL_NUDGE_KEYS = {done:"pr_nlNudgeDone", last:"pr_nlNudgeLastShown", shows:"pr_nlNudgeShows", visit:"pr_nlNudgeThisVisit"};
+const NL_NUDGE_GAP_DAYS = 4, NL_NUDGE_MAX_SHOWS = 3;
+let nlNudgeState = null; // null = not decided yet this page load, "show" or "off"
+function nlNudgeEligible(){
+  if(nlNudgeState===null){
+    nlNudgeState = (()=>{
+      try{
+        if(new URLSearchParams(location.search).get("src")==="newsletter") return "off";
+        if(localStorage.getItem(NL_NUDGE_KEYS.done)) return "off";
+        if(sessionStorage.getItem(NL_NUDGE_KEYS.visit)) return "show"; // already counted this visit
+        if((+localStorage.getItem(NL_NUDGE_KEYS.shows)||0) >= NL_NUDGE_MAX_SHOWS) return "off";
+        const last = +localStorage.getItem(NL_NUDGE_KEYS.last)||0;
+        if(last && Date.now()-last < NL_NUDGE_GAP_DAYS*864e5) return "off";
+        return "show";
+      }catch(e){ return "off"; }
+    })();
+    // The new-area card is placed right after the first render; never show
+    // both in the same visit.
+    if(nlNudgeState==="show") setTimeout(()=>{ if(document.querySelector(".area-announce")) nlNudgeStandDown(); }, 0);
+  }
+  return nlNudgeState==="show";
+}
+function nlNudgeStandDown(){
+  nlNudgeState = "off";
+  document.querySelectorAll(".nl-nudge").forEach(el=>el.remove());
+}
+function nlNudgeMarkDone(){
+  try{ localStorage.setItem(NL_NUDGE_KEYS.done, "true"); }catch(e){}
+  nlNudgeState = "off";
+}
+function onScreen(el){
+  if(!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.bottom > 0 && r.top < innerHeight && r.height > 0;
+}
+function buildNlNudge(){
+  const el = document.createElement("div");
+  el.className = "nl-nudge";
+  el.setAttribute("role","region");
+  el.setAttribute("aria-label","Weekly email");
+  el.innerHTML = `
+    <div class="nl-nudge-row">
+      <span class="nl-nudge-text">Plan the whole week? Get Sunday's picks by email.</span>
+      <button type="button" class="nl-nudge-btn" onclick="openNlNudge(this)">Email me</button>
+      <button type="button" class="nl-nudge-close" aria-label="No thanks" onclick="dismissNlNudge(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <form class="nl-nudge-form" hidden onsubmit="submitNlNudge(event)">
+      <input type="email" placeholder="you@email.com" aria-label="Email address" autocomplete="email" required>
+      <button type="submit">Sign up</button>
+    </form>
+    <div class="nl-nudge-note" aria-live="polite"></div>`;
+  if("IntersectionObserver" in window){
+    const io = new IntersectionObserver(entries=>{
+      if(!entries.some(e=>e.isIntersecting)) return;
+      io.disconnect();
+      if(nlNudgeState!=="show") return el.remove();
+      if(document.querySelector(".area-announce") || onScreen(document.querySelector(".signup"))) return nlNudgeStandDown();
+      try{
+        if(!sessionStorage.getItem(NL_NUDGE_KEYS.visit)){
+          sessionStorage.setItem(NL_NUDGE_KEYS.visit, "true");
+          localStorage.setItem(NL_NUDGE_KEYS.last, String(Date.now()));
+          localStorage.setItem(NL_NUDGE_KEYS.shows, String((+localStorage.getItem(NL_NUDGE_KEYS.shows)||0)+1));
+          ga('newsletter_nudge', {action:'shown'});
+        }
+      }catch(e){}
+    }, {threshold:0.6});
+    io.observe(el);
+  }
+  return el;
+}
+function openNlNudge(btn){
+  const box = btn.closest(".nl-nudge");
+  const form = box.querySelector(".nl-nudge-form");
+  form.hidden = false;
+  btn.hidden = true;
+  form.querySelector("input").focus();
+  ga('newsletter_nudge', {action:'open'});
+}
+function dismissNlNudge(btn){
+  nlNudgeMarkDone();
+  const box = btn.closest(".nl-nudge");
+  if(box) box.remove();
+  ga('newsletter_nudge', {action:'dismiss'});
+}
+function submitNlNudge(e){
+  e.preventDefault();
+  const form = e.target;
+  const box = form.closest(".nl-nudge");
+  const note = box.querySelector(".nl-nudge-note");
+  const input = form.querySelector("input");
+  const email = input.value.trim();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ note.textContent = "Enter a real-looking email."; return; }
+  note.textContent = "Signing you up...";
+  fetch(`${API_BASE}/api/subscribe`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email})})
+    .then(r=>{ if(!r.ok) throw new Error(); return r.json(); })
+    .then(()=>{
+      ga('sign_up',{method:'newsletter_nudge'});
+      nlNudgeMarkDone();
+      box.innerHTML = `<div class="nl-nudge-text">You're in! Your week's picks arrive every Sunday.</div>`;
+    })
+    .catch(()=>{ note.textContent = "Something went wrong. Try again in a bit."; });
+}
+
 function handleSignup(){
   const input=document.getElementById("emailInput");
   const note=document.getElementById("signupNote");
@@ -2562,7 +2692,7 @@ function handleSignup(){
     // since --wheat is one of the constant accent colors, not one of the ones that flips.
   fetch(`${API_BASE}/api/subscribe`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email})})
     .then(r=>{ if(!r.ok) throw new Error(); return r.json(); })
-    .then(()=>{ ga('sign_up',{method:'newsletter'}); note.textContent="You're in! One email a week, every Sunday."; note.style.color="var(--on-dark-soft)"; input.value=""; })
+    .then(()=>{ ga('sign_up',{method:'newsletter'}); nlNudgeMarkDone(); nlNudgeStandDown(); note.textContent="You're in! One email a week, every Sunday."; note.style.color="var(--on-dark-soft)"; input.value=""; })
     .catch(()=>{ note.textContent="Something went wrong — try again in a bit."; note.style.color="var(--ember)"; });
 }
 
