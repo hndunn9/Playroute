@@ -23,3 +23,15 @@ export function scrapeWindow(now = new Date(), days = SCRAPE_HORIZON_DAYS) {
 export function inScrapeWindow(dateStr, win) {
   return /^\d{4}-\d{2}-\d{2}$/.test(dateStr || "") && dateStr >= win.today && dateStr <= win.horizon;
 }
+
+// How far ahead the public calendar shows anything, dated or recurring.
+export const PUBLIC_HORIZON_DAYS = 90;
+
+// True when an occurrence (a Date) falls on or before the Mountain calendar
+// day `days` days after `now`. Recurring series are walked forward to their
+// next in-season date, so a fall-only program asked about in November comes
+// back as next September; this is the cap that drops those.
+export function occurrenceWithinDays(occ, now = new Date(), days = PUBLIC_HORIZON_DAYS) {
+  if (!(occ instanceof Date) || isNaN(occ)) return false;
+  return mountainDateStr(occ) <= mountainDateStr(new Date(now.getTime() + days * 864e5));
+}
