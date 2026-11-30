@@ -1286,7 +1286,7 @@ function groupCard(gid, g){
       <div class="chip-row">
         ${REJECT_REASON_OPTIONS.map(([k,label]) => `<button class="secondary btn-sm" onclick="decideGroup('${gid}','reject','${k}')">${label}</button>`).join('')}
       </div>
-      <label style="display:block;margin-top:8px;"><input type="checkbox" id="skipFuture-${gid}" checked> Never suggest "${escapeHtml(first.title)}" from this source again</label>
+      <label style="display:block;margin-top:8px;"><input type="checkbox" id="skipFuture-${gid}"> Never suggest "${escapeHtml(first.title)}" from this source again</label>
     </div>
   </div>`;
 }
