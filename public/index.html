@@ -1003,6 +1003,9 @@ footer{
   -webkit-tap-highlight-color:transparent;}
 .footer-nav a:active{opacity:.6;}
 .footer-nav .chip-new{margin-left:5px;}
+/* Promote with us gets its own line so a wrap never leaves a stray dot. */
+.footer-nav li.fn-promote{flex-basis:100%;justify-content:center;}
+.footer-nav li.fn-promote::before{content:none;}
 
 /* ── SEASONAL: FALL (Sep–Nov, html.season-fall) ── */
 .fall-only{display:none;}
@@ -1380,7 +1383,7 @@ footer{
         <li><a href="#section-playgrounds" onclick="event.preventDefault();scrollToSection('section-playgrounds')">Parks</a></li>
         <li><a href="#section-hikes" onclick="event.preventDefault();scrollToSection('section-hikes')">Hikes</a></li>
         <li><a href="#" onclick="event.preventDefault();openAboutDrawer()">About</a></li>
-        <li><a href="/partners" onclick="trackClick('/partners',{title:'Promote with us (footer sitemap)',category:'support',action:'partner_click'})">Promote with us<span class="chip-new">New</span></a></li>
+        <li class="fn-promote"><a href="/partners" onclick="trackClick('/partners',{title:'Promote with us (footer sitemap)',category:'support',action:'partner_click'})">Promote with us<span class="chip-new">New</span></a></li>
       </ul>
     </nav>
     PLAYROUTE · BOULDER COUNTY + BROOMFIELD AND BEYOND<br>© <span id="footerYear">2026</span> Playroute LLC</footer>
