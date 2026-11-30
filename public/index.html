@@ -535,6 +535,12 @@ a.sp-item,.sp-item[role="link"]{cursor:pointer;}
 .chip:active{transform:scale(0.96);}
 .chip.active{background:var(--clay);border-color:var(--clay);color:var(--on-fill);}
 .chip.active.free{background:var(--wheat);border-color:var(--wheat);color:var(--ink);}
+/* Small "New" tag inside a chip (Denver metro area), in Glacier blue so it
+   reads as an accent; flips to a light tag on the active (blue) chip. */
+.chip-new{display:inline-block;margin-left:6px;padding:1px 6px 2px;border-radius:100px;
+  font-size:9.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;line-height:1.4;
+  vertical-align:1px;background:var(--sky);color:var(--on-fill);}
+.chip.active .chip-new{background:var(--on-fill);color:var(--clay);}
 
 /* section-jump nav always visible below filter toggle */
 .section-nav{
@@ -1633,9 +1639,9 @@ function initAreaAnnouncement(){
     <section class="area-announce" role="region" aria-label="New: Denver metro">
       <div class="area-announce-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h20"/><path d="M4 20l6-10 3 5 2-3 5 8"/><path d="M8.6 12.3l1.4 1.2 1.3-1.1"/></svg></div>
       <div class="area-announce-body">
-        <div class="area-announce-eyebrow">New · Beta</div>
+        <div class="area-announce-eyebrow">New area</div>
         <h3 class="area-announce-title">Playroute now reaches the Denver metro</h3>
-        <p class="area-announce-text">Storytimes and family events in ${escapeHtml(townText)}. It&rsquo;s a beta, so more is on the way.</p>
+        <p class="area-announce-text">Storytimes and family events in ${escapeHtml(townText)}, with more on the way.</p>
         <div class="area-announce-actions">
           <button type="button" class="area-announce-btn" onclick="exploreDenverMetro()">Explore Denver metro</button>
           <button type="button" class="area-announce-later" onclick="dismissAreaAnnouncement('later')">Not now</button>
@@ -1660,7 +1666,7 @@ function exploreDenverMetro(){
   const top = document.getElementById("section-events");
   if(top) top.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block:"start"});
 }
-function regionOptions(){ return [{id:"boulder",label:"Boulder area"},{id:"denver",label:"Denver metro · Beta"},{id:"all",label:"All areas"}]; }
+function regionOptions(){ return [{id:"boulder",label:"Boulder area"},{id:"denver",label:"Denver metro",badge:"New"},{id:"all",label:"All areas"}]; }
 function setRegion(r){
   if(!REGION_IDS.includes(r)) return;
   activeRegion = r;
@@ -1699,6 +1705,7 @@ function renderChips(containerId, options, activeValue, onClick){
     const chip = document.createElement("div");
     chip.className = "chip"+(isActive?" active":"")+(o.id==="free"?" free":"");
     chip.textContent = o.label;
+    if(o.badge){ const b = document.createElement("span"); b.className = "chip-new"; b.textContent = o.badge; chip.appendChild(b); }
     chip.onclick = ()=> onClick(o.id);
     el.appendChild(chip);
   });
