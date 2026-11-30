@@ -517,6 +517,9 @@ a.sp-item,.sp-item[role="link"]{cursor:pointer;}
   padding-bottom:12px;scrollbar-width:none;
 }
 .filter-row::-webkit-scrollbar{display:none;}
+/* display:flex above would otherwise beat the hidden attribute and leave
+   an empty row (the Area row while the Denver metro flag is off). */
+.filter-row[hidden]{display:none;}
 .filter-label{
   font-family:'DM Sans',sans-serif;font-size:10.5px;
   text-transform:uppercase;letter-spacing:0.08em;
