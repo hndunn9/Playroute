@@ -14,7 +14,7 @@ import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSes
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
 import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
 import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
-import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES, denverMetroVisible, gateDenverMetro } from "./denver-sources.js";
+import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplDayListUrl, dplDays, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES, denverMetroVisible, gateDenverMetro } from "./denver-sources.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
@@ -4282,35 +4282,61 @@ SOURCE_RUNNERS.mead_library = async () => fetchMeadLibrary();
 
 // Denver Public Library (LibCal, denverlibrary.libcal.com), added 2026-11 for
 // the Denver metro beta. Same list endpoint as Mead, but c=-1 (all public
-// calendars) since DPL's calendar id wasn't confirmed. The list runs in date
-// order from today, so stop at the horizon. Every branch is city "Denver" with
-// the branch in `source`. Review-only like every other library feed.
+// calendars) since DPL's calendar id wasn't confirmed. The default list only
+// covers about ten days, so the runner reads it first and then asks for each
+// later day up to the horizon (one request a day). Every branch is city
+// "Denver" with the branch in `source`. Review-only like every other library
+// feed.
 const DPL_HORIZON_DAYS = SCRAPE_HORIZON_DAYS;
-const DPL_MAX_PAGES = 30;
+const DPL_MAX_PAGES = 10;
+// List requests per run, inside the 50-subrequest Free-plan budget. When it
+// runs out, the run keeps the soonest days and says so in the log.
+const DPL_MAX_FETCHES = 32;
 async function fetchDenverLibrary(env) {
   const today = toMountainDateStr(new Date());
   const horizon = toMountainDateStr(new Date(Date.now() + DPL_HORIZON_DAYS * 864e5));
   const out = [];
-  let read = 0, inPerson = 0, sample = null;
+  let read = 0, inPerson = 0, sample = null, fetches = 0, lastDate = today;
   const audienceSeen = new Map();
-  for (let page = 1; page <= DPL_MAX_PAGES; page++) {
-    const { text } = await fetchTextWithFallback(env, `${DPL_LIBCAL_LIST}&page=${page}`,
-      { Accept: "application/json", Referer: `${DPL_LIBCAL_BASE}/calendar` }, `Denver LibCal list (page ${page})`);
-    let data;
-    try { data = JSON.parse(text); } catch { throw new Error(`Denver LibCal list wasn't JSON: ${text.slice(0, 300)}`); }
-    const items = data.results || [];
-    if (page === 1) sample = JSON.stringify(items.slice(0, 2)).slice(0, 900);
-    let pastHorizon = false;
+  const seenIds = new Set();
+  const getList = async (url, label) => {
+    fetches++;
+    const { text } = await fetchTextWithFallback(env, url,
+      { Accept: "application/json", Referer: `${DPL_LIBCAL_BASE}/calendar` }, label);
+    try { return JSON.parse(text).results || []; } catch { throw new Error(`Denver LibCal list wasn't JSON: ${text.slice(0, 300)}`); }
+  };
+  const take = (items) => {
     for (const ev of items) {
+      if (ev.id != null && seenIds.has(ev.id)) continue;
+      if (ev.id != null) seenIds.add(ev.id);
       read++;
       for (const a of ev.audiences || []) audienceSeen.set(a.name, (audienceSeen.get(a.name) || 0) + 1);
       if (dplBranch(ev)) inPerson++;
-      if (String(ev.startdt || "").slice(0, 10) > horizon) pastHorizon = true;
+      const d = String(ev.startdt || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d > lastDate) lastDate = d;
       const row = mapDenverEvent(ev, { today, horizon });
       if (row) out.push(row);
     }
-    if (items.length < 100 || pastHorizon) break;
+  };
+  // 1) The default list: about the next ten days, in date order.
+  for (let page = 1; page <= DPL_MAX_PAGES; page++) {
+    const items = await getList(`${DPL_LIBCAL_LIST}&page=${page}`, `Denver LibCal list (page ${page})`);
+    if (page === 1) sample = JSON.stringify(items.slice(0, 2)).slice(0, 900);
+    take(items);
+    if (items.length < 100 || lastDate > horizon) break;
   }
+  // 2) Each later day on its own. The last day the default list reached is
+  // read again in case the list stopped partway through it; ids dedupe it.
+  let capped = null;
+  for (const day of dplDays(lastDate, horizon)) {
+    if (fetches >= DPL_MAX_FETCHES) { capped = day; break; }
+    for (let page = 1; page <= 3; page++) {
+      const items = await getList(`${dplDayListUrl(day)}&page=${page}`, `Denver LibCal ${day} (page ${page})`);
+      take(items);
+      if (items.length < 100 || fetches >= DPL_MAX_FETCHES) break;
+    }
+  }
+  if (capped) console.warn(`[dpl] request budget used up; read through the day before ${capped}, horizon ${horizon}`);
   if (read === 0) throw zeroFoundError("Denver LibCal list (no events)", sample);
   // Events exist but none for young kids: the audience labels probably
   // changed, so name them instead of reporting "ok, 0 found".

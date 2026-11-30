@@ -217,7 +217,8 @@ keep reads proportional to traffic:
   and Mead. City filter is built from the data.
 - **Denver metro beta** (Dec 2026): `jcpl_arvada` now keeps every JCPL branch (`src/jcpl-sources.js`, branch name ->
   city; unplaced codes log `[jcpl]` warnings) and `denver_library` reads Denver Public Library's LibCal list
-  (`src/denver-sources.js`, `c=-1` = all calendars; audience labels like "15 months - 2 years" parsed to ages).
+  (`src/denver-sources.js`, `c=-1` = all calendars; audience labels like "15 months - 2 years" parsed to ages). LibCal's `date=0000-00-00` list only covers ~10 days, so the runner then reads each later day with
+  `date=YYYY-MM-DD` (one request a day, capped by `DPL_MAX_FETCHES`). Mead uses the same list and has the same ~10-day limit.
   The new towns are listed in `DENVER_METRO_BETA_CITIES` (src/denver-sources.js) and `DENVER_METRO_BETA`
   (public/index.html); keep them in sync. The app's Area row (Boulder area / Denver metro · Beta / All) only
   shows once a Denver-metro town has events; new visitors start in the Boulder area; `?region=` sets it.

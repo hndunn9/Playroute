@@ -36,6 +36,24 @@ export const DPL_LIBCAL_BASE = "https://denverlibrary.libcal.com";
 // c=-1 is every public calendar on the site, so this works without knowing
 // DPL's calendar id.
 export const DPL_LIBCAL_LIST = `${DPL_LIBCAL_BASE}/ajax/calendar/list?c=-1&date=0000-00-00&perpage=100&audience=&cats=&camps=&inc=0`;
+// date=0000-00-00 lists only about the next ten days (checked 2026-11-30:
+// 305 events, Nov 30 to Dec 9). date=YYYY-MM-DD lists that one day (about
+// 40 events, so one page of 100), which is how the runner reaches the rest
+// of the horizon.
+export function dplDayListUrl(date) {
+  return DPL_LIBCAL_LIST.replace("date=0000-00-00", `date=${date}`);
+}
+// Every YYYY-MM-DD from `from` to `to`, both included.
+export function dplDays(from, to) {
+  const out = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return out;
+  for (let d = new Date(`${from}T12:00:00Z`); out.length < 400; d = new Date(d.getTime() + 864e5)) {
+    const s = d.toISOString().slice(0, 10);
+    if (s > to) break;
+    out.push(s);
+  }
+  return out;
+}
 
 const KID_TITLE_RE = /\b(kids?|child|children|famil(y|ies)|toddlers?|bab(y|ies)|preschool|story ?time|storytime|tots?|little|pajama|lego|sensory|play(time|group|date)?|puppet|stay & play|music & movement|sing|rhyme)\b/i;
 const SKIP_TITLE_RE = /school visit|class visit|hiset|tutoring|esl|english conversation|citizenship|tax help|book club|book group|teen|tween|adults? only|\b18\+|21\+/i;
