@@ -13,6 +13,7 @@ import { cleanEventDescription, mentionsFee, jrCleanTitle } from "./event-text.j
 import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSession } from "./session-slots.js";
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
 import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
+import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
@@ -981,54 +982,26 @@ async function fetchAndScanLyonsLibrary() {
 
 SOURCE_RUNNERS.lyons_library = async () => fetchAndScanLyonsLibrary();
 
-// --- Jefferson County Public Library, Arvada Balsam branch (BiblioCommons) -
-// Source: https://jeffcolibrary.bibliocommons.com/v2/events?locations=ARBA
-// A different platform than the "Library Market" family above --
-// BiblioCommons, used by 200+ library systems. IMPORTANT SCOPE NOTE: the
-// original URL Holly supplied filtered by kid audience only, with no
-// location filter -- that returns the ENTIRE Jefferson County system
-// (5,257 events across 17 branches, most nowhere near Boulder County:
-// Golden, Lakewood, Littleton, Evergreen, Conifer, etc). Scoped down here
-// to just the Arvada Balsam Temporary Library (the current stand-in while
-// the main Arvada branch is closed for a redesign) via ?locations=ARBA.
-// Tried combining that with the original audience filter too, but the
-// comma-separated audiences param didn't combine reliably with locations
-// in testing -- so audience filtering happens client-side below instead
-// (checking each event's own audience tags), which is more robust anyway
-// since it doesn't depend on unverified query-param encoding.
-//
-// UNVERIFIED like the other scraper-type sources: BiblioCommons' actual
-// HTML tag structure wasn't directly inspectable, so the regexes below are
-// built from visible page text patterns. confidence is set to 'review' on
-// purpose -- treat every queued item as needing a look before approving.
-function ageFromJcplAudiences(audienceTags) {
-  const tags = audienceTags.map((t) => t.toLowerCase());
-  let min = null, max = null;
-  const widen = (lo, hi) => {
-    if (min === null || lo < min) min = lo;
-    if (max === null || hi > max) max = hi;
-  };
-  if (tags.includes("babies")) widen(0, 2);
-  if (tags.includes("toddlers")) widen(1, 3);
-  if (tags.includes("preschoolers")) widen(3, 5);
-  if (min === null) return null; // no baby/toddler/preschooler tag -- not in scope
-  return { age_min: min, age_max: max };
-}
-
+// --- Jefferson County Public Library, every branch (BiblioCommons) ----------
+// Source: https://jeffcolibrary.bibliocommons.com/v2/events
+// Started as Arvada Balsam (ARBA) only; widened 2026-11 for the Denver metro
+// beta (Lakewood, Golden, Wheat Ridge, Littleton, Evergreen...). Audience
+// filtering happens client-side on each event's own audience tags. Queued
+// items stay review-only (auto_publish=0).
 // 2026-10: the events page is drawn by JavaScript, so the HTML scrape found
 // nothing after July. Read BiblioCommons' own data API instead. It ignores
-// location/date filters (every branch, odd order, ~40 pages at 100 each), so
-// page through it 6 at a time and keep Arvada Balsam (ARBA) events for
-// babies/toddlers/preschoolers in the next 30 days.
+// location/date filters (every branch, odd order, ~30 pages at 100 each), so
+// page through it 6 at a time. 2026-11 (Denver metro beta): keeps EVERY
+// physical branch now, each under its own city (src/jcpl-sources.js), for
+// babies/toddlers/preschoolers in the next 30 days. Same requests as before.
 const JCPL_GATEWAY = "https://gateway.bibliocommons.com/v2/libraries/jeffcolibrary/events?locale=en-US&limit=100";
-const JCPL_BRANCH = "ARBA";
 const JCPL_HORIZON_DAYS = SCRAPE_HORIZON_DAYS;
 const JCPL_MAX_PAGES = 80;
 
 // Through Browser Run each page costs ~11 s (1 request / 10 s), so a blocked run
-// reads only the first pages (soonest events) instead of all ~80.
+// reads only the first pages (soonest events) instead of all ~30.
 const JCPL_MAX_PAGES_VIA_BROWSER = 8;
-async function fetchAndScanJcplArvada(env) {
+async function fetchAndScanJcpl(env) {
   const today = toMountainDateStr(new Date());
   const horizon = toMountainDateStr(new Date(Date.now() + JCPL_HORIZON_DAYS * 864e5));
   const headers = { Accept: "application/json", Origin: "https://jeffcolibrary.bibliocommons.com", Referer: "https://jeffcolibrary.bibliocommons.com/v2/events" };
@@ -1041,63 +1014,25 @@ async function fetchAndScanJcplArvada(env) {
   const first = await getPage(1);
   const pages = Math.min((first.events && first.events.pagination && first.events.pagination.pages) || 1,
     viaBrowser ? JCPL_MAX_PAGES_VIA_BROWSER : JCPL_MAX_PAGES);
-  const audienceNames = {};
-  const all = [];
-  let branchEvents = 0;
-  const take = (data) => {
-    const ents = data.entities || {};
-    for (const [id, a] of Object.entries(ents.eventAudiences || {})) audienceNames[id] = a.name;
-    for (const ev of Object.values(ents.events || {})) all.push(ev);
-  };
-  take(first);
+  const fetched = [first];
   const rest = Array.from({ length: Math.max(0, pages - 1) }, (_, i) => i + 2);
   // Browser Run is serialized anyway (one request per ~11 s), so go one page at a time there.
   const step = viaBrowser ? 1 : 6;
   for (let i = 0; i < rest.length; i += step) {
     const batch = await Promise.all(rest.slice(i, i + step).map((p) => getPage(p).catch(() => null)));
-    batch.forEach((d) => d && take(d));
+    fetched.push(...batch);
   }
-
-  const seen = new Set();
-  const out = [];
-  for (const ev of all) {
-    const def = ev.definition || {};
-    if (def.branchLocationId !== JCPL_BRANCH) continue;
-    branchEvents++;
-    if (def.isCancelled) continue;
-    const date = String(def.start || "").slice(0, 10);
-    if (!date || date < today || date > horizon) continue;
-    const ages = ageFromJcplAudiences((def.audienceIds || []).map((id) => audienceNames[id] || ""));
-    if (!ages) continue; // not a baby/toddler/preschooler event
-    const startHHMM = String(def.start).slice(11, 16);
-    const endHHMM = String(def.end || "").slice(11, 16);
-    const label = (hhmm) => { let [h, m] = hhmm.split(":").map(Number); const ap = h >= 12 ? "pm" : "am"; h = h % 12 || 12; return `${h}:${String(m).padStart(2, "0")}${ap}`; };
-    const key = `${def.title}|${date}|${startHHMM}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const desc = decodeHtmlEntities(stripTags(String(def.description || "").replace(/>/g, "> "))).replace(/\s+/g, " ").trim();
-    out.push({
-      title: decodeHtmlEntities(def.title).trim(),
-      source: "Jefferson County Public Library — Arvada Balsam Temporary Library",
-      city: "Arvada",
-      category: "library",
-      cost: "free",
-      age_min: ages.age_min,
-      age_max: ages.age_max,
-      day_of_week: dayOfWeekFor(date),
-      start_time: startHHMM,
-      display_time: endHHMM ? `${label(startHHMM)}–${label(endHHMM)}` : label(startHHMM),
-      recurrence: "dated",
-      event_date: date,
-      note: desc ? truncateAtBoundary(desc, 350) : null,
-      source_url: `https://jeffcolibrary.bibliocommons.com/v2/events/${ev.id}`
-    });
-  }
-  if (branchEvents === 0) throw zeroFoundError(`JCPL (no ${JCPL_BRANCH} events in ${all.length} read)`, JSON.stringify(Object.keys(first.entities || {})));
+  const collected = collectJcplPages(fetched);
+  const { out, stats } = mapJcplEvents(collected, { today, horizon });
+  const unmapped = Object.entries(stats.unmapped);
+  if (unmapped.length) console.warn(`[jcpl] branches not placed in a city: ${unmapped.map(([c, n]) => `${c}=${n} (${stats.perBranch[c]})`).join(", ")}`);
+  if (Object.keys(stats.perBranch).length === 0) throw zeroFoundError(`JCPL (no branch events in ${collected.events.length} read)`, JSON.stringify(Object.keys(first.entities || {})));
+  if (out.length === 0) throw new Error(`JCPL read ${collected.events.length} events but kept none for young kids. Per branch: ${JSON.stringify(stats.perBranch)}; unplaced: ${JSON.stringify(stats.unmapped)}`);
   return out;
 }
 
-SOURCE_RUNNERS.jcpl_arvada = async (env) => fetchAndScanJcplArvada(env);
+// source_key kept as jcpl_arvada (scrape_sources id 32) though it now covers every branch.
+SOURCE_RUNNERS.jcpl_arvada = async (env) => fetchAndScanJcpl(env);
 
 // --- Longmont Public Library (WordPress "Events Calendar"-family plugin) --
 // Source: https://longmontcolorado.gov/events/category/library/
