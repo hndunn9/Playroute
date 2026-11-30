@@ -227,8 +227,9 @@ keep reads proportional to traffic:
   /api/playgrounds, /api/hikes drop beta-town rows, `/<beta-town>/...` day pages 404, and sitemap/llms.txt omit
   them, so the Area row and the one-time "now reaches the Denver metro" card (`initAreaAnnouncement`, seen key
   `pr_denverMetroAnnounceSeen`) never appear. `?ff_denver=1` previews everything on one page load (never sets the
-  seen key). Scrapers, the review queue and admin are not gated. Launch = flip the one constant to true; run
-  `migrations/2026-12-denver-beta-curated-picks.sql` (events_staging -> events) any time before that.
+  seen key). Scrapers, the review queue and admin are not gated. Launch = flip the one constant to true. The curated
+  December picks (events_staging launch_group `denver_beta_dec`) go through the Review queue as pending_events
+  (dedup `curated-dec26:...`); `migrations/2026-12-denver-beta-curated-picks.sql` is retired as a no-op, never rerun its old INSERT.
 - Admin: `public/admin.html` (unlisted). Left-rail views (bottom tabs on phones):
   Today, Review, Pipeline, Growth, Experiments, Content, Digest. Today is built
   from existing endpoints; its Coverage runway ranks sources using the `priority`
