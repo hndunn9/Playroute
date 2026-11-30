@@ -1177,6 +1177,8 @@ footer{
     <div class="filter-panel collapsed" id="filterPanel">
       <div class="filter-label">When</div>
       <div class="filter-row" id="whenFilters"></div>
+      <div class="filter-label" id="regionLabel" hidden>Area</div>
+      <div class="filter-row" id="regionFilters" hidden></div>
       <div class="filter-label">City</div>
       <div class="filter-row" id="cityFilters"></div>
       <div class="filter-label">Age</div>
@@ -1545,15 +1547,42 @@ function inDateRange(occurrenceISO, rangeId){
   if(rangeId==="weekend"){ const dow=occ.getDay(); return (dow===0||dow===6)&&daysFromToday>=0&&daysFromToday<=7; }
   return true;
 }
-// Derived from whatever cities actually show up in the data — add a new
-// city to events/playgrounds/hikes and it appears here automatically,
-// no code change needed.
-function cityOptions(){
+// Denver metro beta (Dec 2026): cities added with the JCPL-wide and Denver
+// Public Library feeds. Everything else (the original coverage, including
+// Broomfield/Westminster/Thornton/Arvada) is the "Boulder area". New visitors
+// start in the Boulder area so the beta doesn't flood existing feeds; the Area
+// row only shows once a Denver-metro city has data. ?region=denver|boulder|all
+// picks one from a link.
+const DENVER_METRO_BETA = new Set(["Denver","Lakewood","Golden","Wheat Ridge","Littleton","Evergreen","Conifer","Edgewater","Kittredge"]);
+const REGION_IDS = ["boulder","denver","all"];
+let activeRegion = "boulder";
+function regionOf(city){ return DENVER_METRO_BETA.has(city) ? "denver" : "boulder"; }
+function inActiveRegion(city){ return activeRegion==="all" || !hasDenverMetroData() || regionOf(city)===activeRegion; }
+function allCities(){
   const cities = new Set();
   events.forEach(e => e.city && cities.add(e.city));
   playgrounds.forEach(p => p.city && cities.add(p.city));
   hikes.forEach(h => h.city && cities.add(h.city));
-  const sorted = [...cities].sort();
+  return cities;
+}
+// Memoized per events array: inActiveRegion runs once per event per render.
+let _denverDataFor = null, _denverDataHas = false;
+function hasDenverMetroData(){
+  if(_denverDataFor !== events){ _denverDataFor = events; _denverDataHas = events.some(e => DENVER_METRO_BETA.has(e.city)); }
+  return _denverDataHas;
+}
+function regionOptions(){ return [{id:"boulder",label:"Boulder area"},{id:"denver",label:"Denver metro · Beta"},{id:"all",label:"All areas"}]; }
+function setRegion(r){
+  if(!REGION_IDS.includes(r)) return;
+  activeRegion = r;
+  // Drop picked cities that aren't in the new area.
+  if(r !== "all") [...activeCities].forEach(c => { if(regionOf(c) !== r) activeCities.delete(c); });
+}
+// Derived from whatever cities actually show up in the data — add a new
+// city to events/playgrounds/hikes and it appears here automatically,
+// no code change needed. Only the active area's cities are offered.
+function cityOptions(){
+  const sorted = [...allCities()].filter(inActiveRegion).sort();
   return [{id:"all",label:"All cities"}, ...sorted.map(c => ({id:c, label:c}))];
 }
 function ageOptions(){ return [
@@ -1913,6 +1942,7 @@ function matchesHikeSearch(h){
 let lastParkMatches = 0, lastHikeMatches = 0;
 function clearFiltersForSearch(){
   activeCities.clear(); activeAges.clear(); activeCats.clear();
+  activeRegion = "all";
   activeCost = 'all';
   saveFilterPrefs();
   renderAll();
@@ -1920,6 +1950,7 @@ function clearFiltersForSearch(){
 
 function passesFilters(ev){
   if(activeCities.size>0&&!activeCities.has(ev.city)) return false;
+  if(!inActiveRegion(ev.city)) return false;
   if(activeCats.size>0&&!activeCats.has(ev.category)) return false;
   if(activeCost==="free"&&ev.cost!=="free") return false;
   if(!ageMatches(ev)) return false;
@@ -2361,7 +2392,7 @@ function renderPlaygrounds(){
   const navWrap=document.getElementById("pgCityNavWrap");
   grid.innerHTML="";
   if(dataLoadFailed){ grid.innerHTML=`<div class="empty-state" style="grid-column:1/-1;">Couldn't load playgrounds — check your connection.</div>`; navWrap.innerHTML=""; return; }
-  const filtered=playgrounds.filter(pg=>(activeCities.size===0||activeCities.has(pg.city)) && matchesPlaygroundSearch(pg)).slice().sort((a,b)=>a.city.localeCompare(b.city));
+  const filtered=playgrounds.filter(pg=>(activeCities.size===0||activeCities.has(pg.city)) && inActiveRegion(pg.city) && matchesPlaygroundSearch(pg)).slice().sort((a,b)=>a.city.localeCompare(b.city));
   lastParkMatches = activeSearch ? filtered.length : 0;
   if(filtered.length===0 && activeSearch){ grid.innerHTML=`<div style="grid-column:1/-1;">${emptyStateHTML("No playgrounds match","Nothing here matches your search.")}</div>`; navWrap.innerHTML=""; return; }
   if(filtered.length===0){ grid.innerHTML=`<div style="grid-column:1/-1;">${emptyStateHTML("No trail markers this way","No playgrounds curated for this city yet.")}</div>`; navWrap.innerHTML=""; return; }
@@ -2402,7 +2433,7 @@ function renderHikes(){
   const list=document.getElementById("hikeList");
   list.innerHTML="";
   if(dataLoadFailed){ list.innerHTML=`<div class="empty-state">Couldn't load hikes — check your connection.</div>`; return; }
-  const filtered=hikes.filter(h=>(activeCities.size===0||activeCities.has(h.city)) && matchesHikeSearch(h));
+  const filtered=hikes.filter(h=>(activeCities.size===0||activeCities.has(h.city)) && inActiveRegion(h.city) && matchesHikeSearch(h));
   lastHikeMatches = activeSearch ? filtered.length : 0;
   if(filtered.length===0 && activeSearch){ list.innerHTML=emptyStateHTML("No hikes match","Nothing here matches your search."); return; }
   if(filtered.length===0){ list.innerHTML=emptyStateHTML("No trail markers this way","No hikes curated for this city yet."); return; }
@@ -2508,7 +2539,7 @@ function handleEventDeepLink(){
 
   if(!card){
     activeCities.clear(); activeAges.clear(); activeCats.clear();
-    activeCost = 'all'; activeWhen = 'all';
+    activeCost = 'all'; activeWhen = 'all'; activeRegion = 'all';
     renderAll();
     card = tryFind();
   }
@@ -2919,7 +2950,7 @@ function showLinkPopover(anchorEl,url){
 
 const FILTER_STORAGE_KEY="playroute-filters-v1";
 function saveFilterPrefs(){
-  try{ localStorage.setItem(FILTER_STORAGE_KEY,JSON.stringify({cities:[...activeCities],ages:[...activeAges],cats:[...activeCats],cost:activeCost,when:activeWhen})); }catch(e){}
+  try{ localStorage.setItem(FILTER_STORAGE_KEY,JSON.stringify({cities:[...activeCities],ages:[...activeAges],cats:[...activeCats],cost:activeCost,when:activeWhen,region:activeRegion})); }catch(e){}
   showStickyFilterCoachmark(); // trigger 1: first-ever filter change
 }
 function loadFilterPrefs(){
@@ -2928,6 +2959,7 @@ function loadFilterPrefs(){
     if(!raw) return; // no cached prefs at all -- top-level defaults (activeWhen="week") already apply
     const p=JSON.parse(raw);
     activeCities=new Set(p.cities||[]); activeAges=new Set(p.ages||[]);
+    if(REGION_IDS.includes(p.region)) activeRegion=p.region;
     // Falls back to "week" (next 7 days), matching the top-level default,
     // not "all" -- a returning visitor with missing/malformed cached prefs
     // should land on the same lightweight default a first-time visitor
@@ -2940,6 +2972,10 @@ function loadFilterPrefs(){
 }
 
 function init(){
+  const showRegion = hasDenverMetroData();
+  document.getElementById("regionLabel").hidden = !showRegion;
+  document.getElementById("regionFilters").hidden = !showRegion;
+  if(showRegion) renderChips("regionFilters",regionOptions(),activeRegion,(v)=>{ga('filter_change',{filter_type:'region',filter_value:v});setRegion(v);saveFilterPrefs();renderAll();});
   renderChips("whenFilters",dateRangeOptions(),activeWhen,(v)=>{ga('filter_change',{filter_type:'when',filter_value:v});activeWhen=v;saveFilterPrefs();renderAll();});
   renderChips("cityFilters",cityOptions(),activeCities,(v)=>{ga('filter_change',{filter_type:'city',filter_value:v,selected:!activeCities.has(v)});toggleFilterValue(activeCities,v);saveFilterPrefs();renderAll();});
   renderChips("ageFilters",ageOptions(),activeAges,(v)=>{ga('filter_change',{filter_type:'age',filter_value:v,selected:!activeAges.has(v)});toggleFilterValue(activeAges,v);saveFilterPrefs();renderAll();});
@@ -2993,6 +3029,8 @@ function toggleTheme(){
 }
 
 loadFilterPrefs();
+// ?region= from a link (e.g. a Denver day page) wins over saved prefs.
+try{ const _region = new URLSearchParams(location.search).get("region"); if(_region) setRegion(_region); }catch(e){}
 initSearchCoachmark();
 initThemeCoachmark();
 initTopFeedAffiliate();
