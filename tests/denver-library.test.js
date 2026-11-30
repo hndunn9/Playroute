@@ -88,3 +88,13 @@ test("feature flag: beta towns hidden unless the flag or ?ff_denver=1", async ()
   assert.deepEqual(gateDenverMetro(rows, false).map((r) => r.city), ["Boulder", "Arvada"]);
   assert.equal(gateDenverMetro(rows, true).length, 4);
 });
+
+test("later days are read one LibCal day at a time", async () => {
+  const { dplDayListUrl, dplDays, DPL_LIBCAL_LIST } = await import("../src/denver-sources.js");
+  assert.equal(dplDayListUrl("2026-12-10"), DPL_LIBCAL_LIST.replace("date=0000-00-00", "date=2026-12-10"));
+  assert.match(dplDayListUrl("2026-12-10"), /date=2026-12-10&perpage=100/);
+  assert.deepEqual(dplDays("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  assert.deepEqual(dplDays("2026-12-09", "2026-12-09"), ["2026-12-09"]);
+  assert.deepEqual(dplDays("2026-12-10", "2026-12-09"), []);
+  assert.deepEqual(dplDays("", "2026-12-09"), []);
+});
