@@ -76,3 +76,15 @@ test("blank campus falls back to the location as the branch", () => {
   const row = mapDenverEvent(ev({ campus: "", location: "Ross-Broadway Branch Library" }), win);
   assert.equal(row.source, "Denver Public Library — Ross-Broadway Branch Library");
 });
+
+test("feature flag: beta towns hidden unless the flag or ?ff_denver=1", async () => {
+  const { DENVER_METRO_PUBLIC, denverMetroVisible, gateDenverMetro } = await import("../src/denver-sources.js");
+  const rows = [{ city: "Boulder" }, { city: "Denver" }, { city: "Lakewood" }, { city: "Arvada" }];
+  assert.equal(DENVER_METRO_PUBLIC, false);
+  assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events")), false);
+  assert.equal(denverMetroVisible(null), false);
+  assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events?ff_denver=1")), true);
+  assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events?ff_denver=0")), false);
+  assert.deepEqual(gateDenverMetro(rows, false).map((r) => r.city), ["Boulder", "Arvada"]);
+  assert.equal(gateDenverMetro(rows, true).length, 4);
+});

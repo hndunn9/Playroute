@@ -14,7 +14,7 @@ import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSes
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
 import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
 import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
-import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
+import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES, denverMetroVisible, gateDenverMetro } from "./denver-sources.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
@@ -4423,9 +4423,10 @@ async function handleEvents(env, url) {
     binds.push(cost);
   }
   const where = `WHERE ${conditions.join(" AND ")}`;
-  const { results } = await env.DB.prepare(
+  const { results: rawResults } = await env.DB.prepare(
     `SELECT *, (created_at >= datetime('now','-7 days')) AS is_new FROM events ${where}`
   ).bind(...binds).all();
+  const results = gateDenverMetro(rawResults, denverMetroVisible(url));
 
   // Attach this week's engagement badge, if any. Computed weekly by
   // runWeeklyEngagementDigest (see the Sunday cron branch below) —
@@ -4474,14 +4475,14 @@ async function handlePlaygrounds(env, url) {
   const city = url.searchParams.get("city");
   const sql = city ? "SELECT * FROM playgrounds WHERE city = ?" : "SELECT * FROM playgrounds";
   const { results } = await env.DB.prepare(sql).bind(...city ? [city] : []).all();
-  return json(results);
+  return json(gateDenverMetro(results, denverMetroVisible(url)));
 }
 
 async function handleHikes(env, url) {
   const city = url.searchParams.get("city");
   const sql = city ? "SELECT * FROM hikes WHERE city = ?" : "SELECT * FROM hikes";
   const { results } = await env.DB.prepare(sql).bind(...city ? [city] : []).all();
-  return json(results);
+  return json(gateDenverMetro(results, denverMetroVisible(url)));
 }
 
 async function handleSources(env) {
@@ -7366,16 +7367,20 @@ function seoEventJsonLd(ev, pageUrl) {
   if (ev.cost === "free") ld.offers = { "@type": "Offer", price: 0, priceCurrency: "USD", availability: "https://schema.org/InStock", url: ev.source_url || pageUrl };
   return ld;
 }
-async function handleSeoDayPage(env, slug, kind) {
+async function handleSeoDayPage(env, slug, kind, url) {
   const win = seoWindow(kind);
-  const { events, cities } = await seoEventsInWindow(env, win);
+  const visible = denverMetroVisible(url);
+  const seo = await seoEventsInWindow(env, win);
+  // Feature flag: with the Denver metro beta off, its towns have no pages.
+  const events = gateDenverMetro(seo.events, visible);
+  const cities = visible ? seo.cities : seo.cities.filter((c) => !DENVER_METRO_BETA_CITIES.has(c));
   const city = slug ? cities.find((c) => citySlug(c) === slug) : null;
   if (slug && !city) return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } });
   // Denver metro beta: the town-less pages stay Boulder-area only (their copy
   // says Boulder County); Denver-metro towns get their own /<city>/ pages.
   const list = city ? events.filter((e) => e.city === city) : events.filter((e) => !DENVER_METRO_BETA_CITIES.has(e.city));
   const path = `${city ? `/${slug}` : ""}/${kind}`;
-  const regionParam = city && DENVER_METRO_BETA_CITIES.has(city) ? "&region=denver" : "";
+  const regionParam = (city && DENVER_METRO_BETA_CITIES.has(city) ? "&region=denver" : "") + (visible && url && url.searchParams.get("ff_denver") === "1" ? "&ff_denver=1" : "");
   const pageUrl = `${SEO_SITE}${path}`;
   const where = city || "Boulder County";
   const dateText = win.start.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: TZ })
@@ -7435,7 +7440,9 @@ ${list.length > shown.length ? `<p>${list.length - shown.length} more in the app
 }
 async function seoCityList(env) {
   const { results } = await env.DB.prepare(`SELECT DISTINCT city FROM events WHERE city IS NOT NULL AND city != '' AND recurrence != 'irregular'`).all();
-  return results.map((r) => r.city).sort();
+  // Sitemap and llms.txt are crawled, so the beta towns stay out until the
+  // flag is on (no preview param here).
+  return results.map((r) => r.city).filter((c) => denverMetroVisible(null) || !DENVER_METRO_BETA_CITIES.has(c)).sort();
 }
 async function handleSitemap(env) {
   const cities = await seoCityList(env);
@@ -7646,7 +7653,7 @@ const worker = {
       if (url.pathname === "/llms.txt") return await handleLlmsTxt(env);
       {
         const m = SEO_PATH_RE.exec(url.pathname);
-        if (m && request.method === "GET") return await handleSeoDayPage(env, m[1] || null, m[2]);
+        if (m && request.method === "GET") return await handleSeoDayPage(env, m[1] || null, m[2], url);
       }
       if (url.pathname === "/robots.txt") {
         return new Response(

@@ -270,6 +270,35 @@ body{
   font-size:9px;font-weight:700;letter-spacing:.04em;padding:2px 6px;border-radius:100px;
 }
 .native-affiliate-close{color:var(--ink-soft);opacity:.4;font-size:14px;flex-shrink:0;padding:2px;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+/* ── NEW-AREA ANNOUNCEMENT ── Denver metro beta. Shown once per device,
+   only when the server returns beta-town rows (feature flag
+   DENVER_METRO_PUBLIC, or ?ff_denver=1 to preview). Parchment card in the
+   support-card family, with a sky eyebrow and one filled pill. */
+.area-announce{
+  position:relative;background:var(--parchment);border:1px solid var(--fog);
+  border-radius:var(--radius-md);padding:14px 44px 14px 14px;margin-bottom:16px;
+  display:flex;gap:12px;align-items:flex-start;animation:area-announce-in .35s ease-out;
+}
+.area-announce-mark{flex-shrink:0;width:36px;height:36px;border-radius:50%;background:var(--cream);border:1px solid var(--fog);color:var(--sky);display:flex;align-items:center;justify-content:center;}
+.area-announce-body{flex:1;min-width:0;}
+.area-announce-eyebrow{font-family:'DM Sans',sans-serif;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--sky);margin-bottom:2px;}
+.area-announce-title{font-family:'Playfair Display',serif;font-size:17px;line-height:1.25;color:var(--ink);margin:0 0 4px;font-weight:600;}
+.area-announce-text{font-family:'DM Sans',sans-serif;font-size:12.5px;line-height:1.45;color:var(--ink-soft);margin:0;}
+.area-announce-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:10px;}
+.area-announce-btn{
+  font-family:'DM Sans',sans-serif;font-size:12.5px;font-weight:600;border:0;cursor:pointer;
+  padding:8px 16px;min-height:36px;border-radius:100px;background:var(--sky);color:var(--on-fill);
+  -webkit-tap-highlight-color:transparent;
+}
+.area-announce-later{font-family:'DM Sans',sans-serif;font-size:12.5px;font-weight:500;color:var(--ink-soft);background:none;border:0;padding:8px 2px;cursor:pointer;}
+.area-announce-close{
+  position:absolute;top:4px;right:4px;width:40px;height:40px;border:0;background:none;
+  color:var(--ink-soft);display:flex;align-items:center;justify-content:center;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+.area-announce-btn:focus-visible,.area-announce-later:focus-visible,.area-announce-close:focus-visible{outline:2px solid var(--sky);outline-offset:2px;}
+@keyframes area-announce-in{from{opacity:0;transform:translateY(-4px);}to{opacity:1;transform:none;}}
+@media (prefers-reduced-motion: reduce){ .area-announce{animation:none;} }
 
 .support-callout{margin:20px 16px 4px;}
 /* ── SUPPORT CARD ── one quiet pattern for Ko-fi, affiliates and feedback:
@@ -1200,6 +1229,7 @@ footer{
     <span class="section-sub" id="resultCount"></span>
   </div>
   <div id="topFeedAffiliate"></div>
+  <div id="areaAnnounce"></div>
   <div id="weekFeed"></div>
 
   <div class="support-callout sp-card">
@@ -1500,9 +1530,9 @@ async function loadData(){
   const picksLoad = loadPicks();
   try{
     const [eventsRes, pgRes, hikesRes] = await Promise.all([
-      fetch(`${API_BASE}/api/events`),
-      fetch(`${API_BASE}/api/playgrounds`),
-      fetch(`${API_BASE}/api/hikes`)
+      fetch(`${API_BASE}/api/events${denverPreviewQuery()}`),
+      fetch(`${API_BASE}/api/playgrounds${denverPreviewQuery()}`),
+      fetch(`${API_BASE}/api/hikes${denverPreviewQuery()}`)
     ]);
     if(!eventsRes.ok || !pgRes.ok || !hikesRes.ok) throw new Error("API returned a non-OK status");
     events = await eventsRes.json();
@@ -1515,6 +1545,7 @@ async function loadData(){
   }
   await picksLoad;
   renderAll();
+  initAreaAnnouncement();
   handleEventDeepLink();
   // Pageview beacon moved here (was fired eagerly at bootstrap, before
   // any data had loaded) so it can report saw_recommended accurately --
@@ -1570,6 +1601,58 @@ let _denverDataFor = null, _denverDataHas = false;
 function hasDenverMetroData(){
   if(_denverDataFor !== events){ _denverDataFor = events; _denverDataHas = events.some(e => DENVER_METRO_BETA.has(e.city)); }
   return _denverDataHas;
+}
+// FEATURE FLAG: the server only returns beta-town rows when its
+// DENVER_METRO_PUBLIC flag is on (src/denver-sources.js), so with it off the
+// Area row and the announcement below never appear. ?ff_denver=1 previews the
+// whole beta on this page load without flipping anything.
+function isDenverPreview(){ try{ return new URLSearchParams(location.search).get("ff_denver")==="1"; }catch(e){ return false; } }
+function denverPreviewQuery(){ return isDenverPreview() ? "?ff_denver=1" : ""; }
+// ── NEW-AREA ANNOUNCEMENT ── one card above the feed, once per device
+// (the seen key is set when it shows; previews never set it). Skipped for
+// anyone already looking at the Denver metro, e.g. from a Denver day page.
+const AREA_ANNOUNCE_KEY = "pr_denverMetroAnnounceSeen";
+function initAreaAnnouncement(){
+  const el = document.getElementById("areaAnnounce");
+  if(!el || !hasDenverMetroData() || activeRegion === "denver") return;
+  const preview = isDenverPreview();
+  if(!preview){
+    try{ if(localStorage.getItem(AREA_ANNOUNCE_KEY)) return; localStorage.setItem(AREA_ANNOUNCE_KEY, "true"); }catch(e){ return; }
+  }
+  const towns = [...new Set(events.filter(e => DENVER_METRO_BETA.has(e.city)).map(e => e.city))]
+    .sort((a,b) => (a==="Denver"?-1:b==="Denver"?1:a.localeCompare(b)));
+  const named = towns.slice(0,3);
+  const townText = towns.length > 3 ? `${named.join(", ")} and ${towns.length-3} more ${towns.length-3===1?"town":"towns"}` : named.length > 1 ? `${named.slice(0,-1).join(", ")} and ${named[named.length-1]}` : named[0];
+  el.innerHTML = `
+    <section class="area-announce" role="region" aria-label="New: Denver metro">
+      <div class="area-announce-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h20"/><path d="M4 20l6-10 3 5 2-3 5 8"/><path d="M8.6 12.3l1.4 1.2 1.3-1.1"/></svg></div>
+      <div class="area-announce-body">
+        <div class="area-announce-eyebrow">New · Beta</div>
+        <h3 class="area-announce-title">Playroute now reaches the Denver metro</h3>
+        <p class="area-announce-text">Storytimes and family events in ${escapeHtml(townText)}. It&rsquo;s a beta, so more is on the way.</p>
+        <div class="area-announce-actions">
+          <button type="button" class="area-announce-btn" onclick="exploreDenverMetro()">Explore Denver metro</button>
+          <button type="button" class="area-announce-later" onclick="dismissAreaAnnouncement('later')">Not now</button>
+        </div>
+      </div>
+      <button type="button" class="area-announce-close" aria-label="Dismiss" onclick="dismissAreaAnnouncement('close')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </section>`;
+  ga('area_announcement', {action:'shown', preview});
+}
+function dismissAreaAnnouncement(how){
+  const el = document.getElementById("areaAnnounce");
+  if(el) el.innerHTML = "";
+  ga('area_announcement', {action: how || 'close'});
+}
+function exploreDenverMetro(){
+  ga('area_announcement', {action:'explore'});
+  const el = document.getElementById("areaAnnounce");
+  if(el) el.innerHTML = "";
+  setRegion("denver");
+  saveFilterPrefs();
+  renderAll();
+  const top = document.getElementById("section-events");
+  if(top) top.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block:"start"});
 }
 function regionOptions(){ return [{id:"boulder",label:"Boulder area"},{id:"denver",label:"Denver metro · Beta"},{id:"all",label:"All areas"}]; }
 function setRegion(r){

@@ -12,6 +12,26 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 // these separately. Keep in sync with DENVER_METRO_BETA in public/index.html.
 export const DENVER_METRO_BETA_CITIES = new Set(["Denver", "Lakewood", "Golden", "Wheat Ridge", "Littleton", "Evergreen", "Conifer", "Edgewater", "Kittredge"]);
 
+// FEATURE FLAG (Dec 2026). While DENVER_METRO_PUBLIC is false, no visitor
+// sees anything in a Denver-metro beta town: /api/events, /api/playgrounds
+// and /api/hikes drop those rows, the /<town>/today pages 404, and the
+// sitemap and llms.txt leave the towns out. The app's Area row and the
+// new-areas announcement only appear when beta rows come back, so they stay
+// hidden too. Preview without flipping it: add ?ff_denver=1 to the app URL
+// (or to /api/events, /denver/today, ...). The newsletter and the town-less
+// day pages stay Boulder-area either way. Scrapers, the review queue and
+// admin are not gated, so beta events can be reviewed and approved ahead of
+// launch.
+export const DENVER_METRO_PUBLIC = false;
+export function denverMetroVisible(url) {
+  if (DENVER_METRO_PUBLIC) return true;
+  try { return !!url && url.searchParams.get("ff_denver") === "1"; } catch (e) { return false; }
+}
+// Rows for the public site: everything when visible, else no beta towns.
+export function gateDenverMetro(rows, visible) {
+  return visible ? rows : rows.filter((r) => !DENVER_METRO_BETA_CITIES.has(r.city));
+}
+
 export const DPL_LIBCAL_BASE = "https://denverlibrary.libcal.com";
 // c=-1 is every public calendar on the site, so this works without knowing
 // DPL's calendar id.
