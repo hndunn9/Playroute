@@ -5,7 +5,7 @@ import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SO
 // point) exports -- a class sitting in discovery-workflow.js alone,
 // without this re-export, would be invisible to the platform.
 export { EventDiscoveryWorkflow } from "./discovery-workflow.js";
-import { SCRAPE_HORIZON_DAYS, scrapeWindow, inScrapeWindow } from "./scrape-horizon.js";
+import { SCRAPE_HORIZON_DAYS, scrapeWindow, inScrapeWindow, occurrenceWithinDays } from "./scrape-horizon.js";
 import { cleanSourceForDisplay, selectDigestDays } from "./digest-rules.js";
 import { responseText, repairReplacementChars } from "./text-decode.js";
 import { wlListPagerScript, wlSections } from "./wl-pager.js";
@@ -4479,6 +4479,10 @@ async function handleEvents(env, url) {
     }
     const occ = getOccurrence(ev, now);
     if (!occ) continue;
+    // Recurring series are walked forward to their next in-season date, which
+    // can be next year (a Sept-Dec program in November). Same ceiling as the
+    // dated-event filter in the query above.
+    if (!occurrenceWithinDays(occ, now, forwardDays)) continue;
     withOccurrence.push({
       ...ev,
       occurrence: occ.toISOString(),
