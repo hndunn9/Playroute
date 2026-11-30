@@ -7,6 +7,11 @@ import { libcalClock } from "./hpld-sources.js";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+// Towns added by the Denver metro beta (JCPL-wide + Denver Public Library).
+// The app's Area filter, the town-less SEO pages and the newsletter treat
+// these separately. Keep in sync with DENVER_METRO_BETA in public/index.html.
+export const DENVER_METRO_BETA_CITIES = new Set(["Denver", "Lakewood", "Golden", "Wheat Ridge", "Littleton", "Evergreen", "Conifer", "Edgewater", "Kittredge"]);
+
 export const DPL_LIBCAL_BASE = "https://denverlibrary.libcal.com";
 // c=-1 is every public calendar on the site, so this works without knowing
 // DPL's calendar id.

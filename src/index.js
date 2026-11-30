@@ -14,7 +14,7 @@ import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSes
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
 import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
 import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
-import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplBranch, mapDenverEvent } from "./denver-sources.js";
+import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
@@ -4609,7 +4609,10 @@ function escapeHtml(s) {
 // asOf: build the week as it will look on the send day (the Thursday draft
 // previews Sunday's issue). Defaults to now for the Sunday send itself.
 async function getWeekAheadEvents(env, asOf = new Date()) {
-  const { results } = await env.DB.prepare("SELECT * FROM events").all();
+  const { results: allRows } = await env.DB.prepare("SELECT * FROM events").all();
+  // Denver metro beta: the newsletter's readers are Boulder-area families, so
+  // its week stays Boulder-area only until the owner decides otherwise.
+  const results = allRows.filter((r) => !DENVER_METRO_BETA_CITIES.has(r.city));
   const now = new Date();
   // The digest should cover "starting tomorrow," not "starting right now" --
   // sending Sunday's own remaining events in a Sunday digest is redundant
@@ -7368,8 +7371,11 @@ async function handleSeoDayPage(env, slug, kind) {
   const { events, cities } = await seoEventsInWindow(env, win);
   const city = slug ? cities.find((c) => citySlug(c) === slug) : null;
   if (slug && !city) return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } });
-  const list = city ? events.filter((e) => e.city === city) : events;
+  // Denver metro beta: the town-less pages stay Boulder-area only (their copy
+  // says Boulder County); Denver-metro towns get their own /<city>/ pages.
+  const list = city ? events.filter((e) => e.city === city) : events.filter((e) => !DENVER_METRO_BETA_CITIES.has(e.city));
   const path = `${city ? `/${slug}` : ""}/${kind}`;
+  const regionParam = city && DENVER_METRO_BETA_CITIES.has(city) ? "&region=denver" : "";
   const pageUrl = `${SEO_SITE}${path}`;
   const where = city || "Boulder County";
   const dateText = win.start.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: TZ })
@@ -7415,14 +7421,14 @@ li{padding:12px 0;border-bottom:1px solid var(--line)}.t{display:inline-block;mi
 .m{color:var(--muted);font-size:14px;margin-top:2px}.n{font-size:14px;margin-top:4px}.cta{display:inline-block;margin:14px 0;font-weight:600}
 footer{color:var(--muted);font-size:13px;margin-top:28px}
 </style></head><body><main>
-<a href="${SEO_SITE}/?src=today-page"><b>Playroute</b></a>
+<a href="${SEO_SITE}/?src=today-page${regionParam}"><b>Playroute</b></a>
 <h1>Kids &amp; family events in ${escapeHtml(where)} ${escapeHtml(win.label)}</h1>
 <p class="lead">${escapeHtml(dateText)} · ${list.length} listed${list.length ? `, ${freeCount} free` : ""}. Storytimes, museum programs, open play and more for young kids, gathered daily from local library, museum, rec and venue calendars.</p>
 <nav>${nav("today", "Today")} ${nav("tomorrow", "Tomorrow")} ${nav("this-weekend", "This weekend")}</nav>
 <nav aria-label="Towns"><a href="/${kind}"${!city ? ' aria-current="page"' : ""}>All towns</a> ${cityNav}</nav>
 ${list.length ? items : `<p>Nothing is listed for ${escapeHtml(where)} ${escapeHtml(win.label)} yet. Try <a href="${city ? `/${slug}` : ""}/tomorrow">tomorrow</a> or <a href="/${kind}">all towns</a>.</p>`}
 ${list.length > shown.length ? `<p>${list.length - shown.length} more in the app.</p>` : ""}
-<a class="cta" href="${SEO_SITE}/?src=today-page">Filter by age, town and free events in Playroute →</a>
+<a class="cta" href="${SEO_SITE}/?src=today-page${regionParam}">Filter by age, town and free events in Playroute →</a>
 <footer>Times are Mountain Time. Details come from each venue; check the source before you go. Updated ${new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: TZ })} MT.</footer>
 </main></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": `public, max-age=${SEO_PAGE_TTL}`, ...CORS_HEADERS } });

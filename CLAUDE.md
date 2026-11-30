@@ -215,6 +215,13 @@ keep reads proportional to traffic:
 ## Product notes
 - Coverage area: Boulder County towns plus Broomfield, Westminster, Arvada, Thornton
   and Mead. City filter is built from the data.
+- **Denver metro beta** (Dec 2026): `jcpl_arvada` now keeps every JCPL branch (`src/jcpl-sources.js`, branch name ->
+  city; unplaced codes log `[jcpl]` warnings) and `denver_library` reads Denver Public Library's LibCal list
+  (`src/denver-sources.js`, `c=-1` = all calendars; audience labels like "15 months - 2 years" parsed to ages).
+  The new towns are listed in `DENVER_METRO_BETA_CITIES` (src/denver-sources.js) and `DENVER_METRO_BETA`
+  (public/index.html); keep them in sync. The app's Area row (Boulder area / Denver metro · Beta / All) only
+  shows once a Denver-metro town has events; new visitors start in the Boulder area; `?region=` sets it.
+  Town-less SEO day pages and the newsletter stay Boulder-area only; `/<denver-town>/today` links back with `region=denver`.
 - Admin: `public/admin.html` (unlisted). Left-rail views (bottom tabs on phones):
   Today, Review, Pipeline, Growth, Experiments, Content, Digest. Today is built
   from existing endpoints; its Coverage runway ranks sources using the `priority`
