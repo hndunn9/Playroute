@@ -504,8 +504,11 @@ a.sp-item,.sp-item[role="link"]{cursor:pointer;}
 .search-no-results{
   text-align:center;padding:20px 10px;font-size:13px;color:var(--ink-soft);
 }
+/* max-height only drives the open/close animation, so it has to clear the
+   tallest panel. Six rows (When, Area, City, Age, Category, Cost) come to
+   about 420px; 400px cut off Cost once the Denver metro Area row showed. */
 .filter-panel{
-  max-height:400px;overflow:hidden;
+  max-height:640px;overflow:hidden;
   transition:max-height .25s ease,opacity .2s ease;opacity:1;
 }
 .filter-panel.collapsed{max-height:0;opacity:0;}
