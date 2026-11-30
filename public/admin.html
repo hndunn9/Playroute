@@ -1212,12 +1212,12 @@ async function loadPendingEvents(){
       out.innerHTML = '<div class="pending-empty">Nothing waiting for review right now.</div>';
       return;
     }
-    // Collapse repeats: the same program (title, scraper, start time) queued
+    // Collapse repeats: the same program (title, location, start time) queued
     // for many dates becomes ONE card, so one decision covers every date.
     const groups = new Map();
     for(const item of items){
       if(item.change_type) continue;
-      const k = [item.source_id||'', pendingTitleKey(item.title), item.start_time||''].join('|');
+      const k = pendingGroupKey(item);
       if(!groups.has(k)) groups.set(k, []);
       groups.get(k).push(item);
     }
@@ -1226,7 +1226,7 @@ async function loadPendingEvents(){
     const cards = [];
     for(const item of items){
       if(shown.has(item.id)) continue;
-      const k = item.change_type ? null : [item.source_id||'', pendingTitleKey(item.title), item.start_time||''].join('|');
+      const k = item.change_type ? null : pendingGroupKey(item);
       const g = k ? groups.get(k) : null;
       if(g && g.length > 1){
         g.forEach(x => shown.add(x.id));
@@ -1245,6 +1245,10 @@ async function loadPendingEvents(){
 }
 
 let pendingGroups = {};
+// One card per program per LOCATION: a scraper can cover many branches/rooms
+// (e.g. Denver library branches running the same storytime). Those are
+// separate events, not duplicates, so each location gets its own card.
+function pendingGroupKey(item){ return [item.source_id||'', item.source||'', pendingTitleKey(item.title), item.start_time||''].join('|'); }
 function pendingTitleKey(t){ return String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
 function shortDate(d){ return d ? new Date(d+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'}) : ''; }
 // Recurring candidates (weekly series, monthly) have no single event_date --

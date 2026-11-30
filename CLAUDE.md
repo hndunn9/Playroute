@@ -193,7 +193,7 @@ keep reads proportional to traffic:
   and a loosely matching title (`coveredByRecurring`; one normalized title contains the other,
   min 6 chars). `review_rules.action` is `skip` (exact title key) or
   `skip_contains` (key substring). Learned skips count only rejections after the latest approval.
-  The admin review queue groups repeats (same source, title, start time) into one card.
+  The admin review queue groups repeats (same `source_id`, location `source` string, title, start time) into one card, so each branch/room of one scraper (e.g. Denver library branches) gets its own card.
 - **Golden set** (`evals/golden/pipeline-golden.json`, built 2026-11 from review decisions): one keep/drop case per
   source+title. `node evals/pipeline-golden-eval.js` runs the real `contentFilter` + `validateCandidate` on it and
   exits 1 if a case in `baseline.json` stops passing. Run it after touching either; `--misses` lists rejects that
