@@ -14,6 +14,7 @@ import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSes
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
 import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
 import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
+import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplBranch, mapDenverEvent } from "./denver-sources.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
@@ -4278,6 +4279,45 @@ async function fetchMeadLibrary() {
   return out;
 }
 SOURCE_RUNNERS.mead_library = async () => fetchMeadLibrary();
+
+// Denver Public Library (LibCal, denverlibrary.libcal.com), added 2026-11 for
+// the Denver metro beta. Same list endpoint as Mead, but c=-1 (all public
+// calendars) since DPL's calendar id wasn't confirmed. The list runs in date
+// order from today, so stop at the horizon. Every branch is city "Denver" with
+// the branch in `source`. Review-only like every other library feed.
+const DPL_HORIZON_DAYS = SCRAPE_HORIZON_DAYS;
+const DPL_MAX_PAGES = 30;
+async function fetchDenverLibrary(env) {
+  const today = toMountainDateStr(new Date());
+  const horizon = toMountainDateStr(new Date(Date.now() + DPL_HORIZON_DAYS * 864e5));
+  const out = [];
+  let read = 0, inPerson = 0, sample = null;
+  const audienceSeen = new Map();
+  for (let page = 1; page <= DPL_MAX_PAGES; page++) {
+    const { text } = await fetchTextWithFallback(env, `${DPL_LIBCAL_LIST}&page=${page}`,
+      { Accept: "application/json", Referer: `${DPL_LIBCAL_BASE}/calendar` }, `Denver LibCal list (page ${page})`);
+    let data;
+    try { data = JSON.parse(text); } catch { throw new Error(`Denver LibCal list wasn't JSON: ${text.slice(0, 300)}`); }
+    const items = data.results || [];
+    if (page === 1) sample = JSON.stringify(items.slice(0, 2)).slice(0, 900);
+    let pastHorizon = false;
+    for (const ev of items) {
+      read++;
+      for (const a of ev.audiences || []) audienceSeen.set(a.name, (audienceSeen.get(a.name) || 0) + 1);
+      if (dplBranch(ev)) inPerson++;
+      if (String(ev.startdt || "").slice(0, 10) > horizon) pastHorizon = true;
+      const row = mapDenverEvent(ev, { today, horizon });
+      if (row) out.push(row);
+    }
+    if (items.length < 100 || pastHorizon) break;
+  }
+  if (read === 0) throw zeroFoundError("Denver LibCal list (no events)", sample);
+  // Events exist but none for young kids: the audience labels probably
+  // changed, so name them instead of reporting "ok, 0 found".
+  if (out.length === 0) throw new Error(`Denver LibCal: read ${read} events (${inPerson} at a branch) but kept none for young kids. Audiences seen: ${JSON.stringify([...audienceSeen].slice(0, 25))}`);
+  return out;
+}
+SOURCE_RUNNERS.denver_library = async (env) => fetchDenverLibrary(env);
 SOURCE_RUNNERS.lafayette_ical = async () => {
   const lib = ICAL_LIBRARIES.find((l) => l.city === "Lafayette");
   return fetchAndNormalizeICalFeed(lib.url, lib.city, { trustSourceFilter: lib.trustSourceFilter });
