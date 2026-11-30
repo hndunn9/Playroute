@@ -991,6 +991,21 @@ footer{
   font-size:11px;color:var(--ink-soft);
   font-family:'DM Sans',sans-serif;
 }
+/* Footer sitemap: one quiet centered row of links above the legal line,
+   separated by small dots; wraps on narrow phones. */
+.footer-nav ul{list-style:none;margin:0 auto 14px;padding:0 0 14px;max-width:360px;
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:center;
+  border-bottom:1px solid var(--fog);}
+.footer-nav li{display:flex;align-items:center;}
+.footer-nav li + li::before{content:"·";margin:0 2px;color:var(--ink-soft);opacity:.6;}
+.footer-nav a{display:inline-flex;align-items:center;min-height:32px;padding:0 8px;
+  font-size:12.5px;font-weight:600;color:var(--ink);text-decoration:none;
+  -webkit-tap-highlight-color:transparent;}
+.footer-nav a:active{opacity:.6;}
+.footer-nav .chip-new{margin-left:5px;}
+/* Promote with us gets its own line so a wrap never leaves a stray dot. */
+.footer-nav li.fn-promote{flex-basis:100%;justify-content:center;}
+.footer-nav li.fn-promote::before{content:none;}
 
 /* ── SEASONAL: FALL (Sep–Nov, html.season-fall) ── */
 .fall-only{display:none;}
@@ -1269,6 +1284,13 @@ footer{
         <a class="sp-btn" href="mailto:hndunn9@gmail.com?subject=Playroute%20feedback&body=Hi!%20I%20wanted%20to%20share%20some%20feedback%20about%20Playroute%3A%0A%0A">Send feedback</a>
       </div>
     </div>
+    <div class="sp-item">
+      <div class="sp-body">
+        <div class="sp-label">Promote with us!</div>
+        <div class="sp-text">📣 Run something for families? Put it in front of parents planning their week.</div>
+        <a class="sp-btn" href="/partners" onclick="trackClick('/partners',{title:'Promote with us (footer callout)',category:'support',action:'partner_click'})">Promote on Playroute</a>
+      </div>
+    </div>
   </div>
 
 
@@ -1354,7 +1376,17 @@ footer{
     </div>
   </div>
 
-  <footer>PLAYROUTE · BOULDER COUNTY + BROOMFIELD AND BEYOND<br>© <span id="footerYear">2026</span> Playroute LLC</footer>
+  <footer>
+    <nav class="footer-nav" aria-label="Site">
+      <ul>
+        <li><a href="#section-events" onclick="event.preventDefault();scrollToSection('section-events')">Events</a></li>
+        <li><a href="#section-playgrounds" onclick="event.preventDefault();scrollToSection('section-playgrounds')">Parks</a></li>
+        <li><a href="#section-hikes" onclick="event.preventDefault();scrollToSection('section-hikes')">Hikes</a></li>
+        <li><a href="#" onclick="event.preventDefault();openAboutDrawer()">About</a></li>
+        <li class="fn-promote"><a href="/partners" onclick="trackClick('/partners',{title:'Promote with us (footer sitemap)',category:'support',action:'partner_click'})">Promote with us<span class="chip-new">New</span></a></li>
+      </ul>
+    </nav>
+    PLAYROUTE · BOULDER COUNTY + BROOMFIELD AND BEYOND<br>© <span id="footerYear">2026</span> Playroute LLC</footer>
 </main>
 
 <!-- ── LEVEL 3: FULL DETAIL DRAWER ── -->
