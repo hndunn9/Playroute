@@ -649,7 +649,8 @@ main{
 
 /* Winter cards (the ones that get the snowflake icon): two soft snow layers drifting behind the text.
    CSS only, no JS. Content sits above the layers so text stays readable. */
-.event-card.has-snow::before,.event-card.has-snow::after{
+.event-card.has-snow::before,.event-card.has-snow::after,
+.holiday-nudge.has-snow::before,.holiday-nudge.has-snow::after{
   content:"";position:absolute;inset:0;pointer-events:none;z-index:0;
   background-image:
     radial-gradient(2.2px 2.2px at 12% 8%,var(--icon-winter) 50%,transparent 52%),
@@ -662,10 +663,18 @@ main{
     radial-gradient(2.2px 2.2px at 70% 85%,var(--icon-winter) 50%,transparent 52%);
   background-size:100% 120px;opacity:.85;animation:cardSnowFall 7s linear infinite;
 }
-.event-card.has-snow::after{background-size:100% 170px;animation-duration:11s;opacity:.5;transform:scaleX(-1);}
+.event-card.has-snow::after,.holiday-nudge.has-snow::after{background-size:100% 170px;animation-duration:11s;opacity:.5;transform:scaleX(-1);}
 .event-card.has-snow>*{position:relative;z-index:1;}
 @keyframes cardSnowFall{from{background-position:0 -120px}to{background-position:18px 0}}
-@media (prefers-reduced-motion:reduce){.event-card.has-snow::before,.event-card.has-snow::after{animation:none;}}
+@media (prefers-reduced-motion:reduce){.event-card.has-snow::before,.event-card.has-snow::after,.holiday-nudge.has-snow::before,.holiday-nudge.has-snow::after{animation:none;}}
+/* Holiday nudge (Nov 15 - Dec 31): the area-announce card with the same card snow, in winter colors. */
+.holiday-nudge{overflow:hidden;}
+.holiday-nudge.has-snow>*:not(.area-announce-close){position:relative;z-index:1;}
+.holiday-nudge .area-announce-close{z-index:2;}
+.holiday-nudge .area-announce-mark{color:var(--winter-accent);font-size:18px;}
+.holiday-nudge .area-announce-eyebrow{color:var(--winter-active);}
+.holiday-nudge .area-announce-btn{background:var(--winter-active);}
+.holiday-nudge .area-announce-btn:focus-visible,.holiday-nudge .area-announce-later:focus-visible,.holiday-nudge .area-announce-close:focus-visible{outline-color:var(--winter-active);}
 
 /* Level 1 — scannable summary */
 .card-summary{padding:13px 14px;display:flex;gap:11px;align-items:flex-start;}
@@ -1248,6 +1257,8 @@ footer{
     <div class="filter-panel collapsed" id="filterPanel">
       <div class="filter-label">When</div>
       <div class="filter-row" id="whenFilters"></div>
+      <div class="filter-label" id="holidayLabel" hidden>Holiday</div>
+      <div class="filter-row" id="holidayFilters" hidden></div>
       <div class="filter-label" id="regionLabel" hidden>Area</div>
       <div class="filter-row" id="regionFilters" hidden></div>
       <div class="filter-label">City</div>
@@ -1272,6 +1283,7 @@ footer{
   </div>
   <div id="topFeedAffiliate"></div>
   <div id="areaAnnounce"></div>
+  <div id="holidayNudge"></div>
   <div id="weekFeed"></div>
 
   <div class="support-callout sp-card">
@@ -1521,6 +1533,18 @@ function wantsSnow(ev){
   if (matchEventIcon(ev) === "winter") return true;
   return [11,12,1].includes(iconMonth(ev)) && SNOW_TITLE_RE.test(ev.title || "");
 }
+// Holiday filter + nudge: everything that gets the snow, plus parades and light shows.
+const HOLIDAY_EXTRA_RE = /parade|light show|lights? (festival|display|walk|tour)|festival of lights|candy cane|stocking|north pole/i;
+function isHolidayEvent(ev){
+  if (wantsSnow(ev)) return true;
+  return [11,12,1].includes(iconMonth(ev)) && HOLIDAY_EXTRA_RE.test(ev.title || "");
+}
+// Nov 15 - Dec 31 (Santa visits start mid-November). ?season=winter previews it.
+function isHolidaySeason(){
+  if (new URLSearchParams(location.search).get('season') === 'winter') return true;
+  const now = new Date(), m = now.getMonth();
+  return m === 11 || (m === 10 && now.getDate() >= 15);
+}
 function matchEventIcon(ev){
   const title = (ev.title||"").toLowerCase();
   for(const [key, words] of Object.entries(SMART_ICON_KEYWORDS)){
@@ -1618,6 +1642,7 @@ async function loadData(){
 
 let activeCities = new Set(), activeAges = new Set(), activeCats = new Set();
 let activeCost = "all", activeWhen = "week";
+let activeHoliday = false; // Holiday filter (only in season; see isHolidaySeason)
 
 function dateRangeOptions(){ return [
   {id:"all",label:"Anytime"},{id:"today",label:"Today"},
@@ -2087,6 +2112,7 @@ function clearFiltersForSearch(){
   activeCities.clear(); activeAges.clear(); activeCats.clear();
   activeRegion = "all";
   activeCost = 'all';
+  activeHoliday = false;
   saveFilterPrefs();
   renderAll();
 }
@@ -2096,6 +2122,7 @@ function passesFilters(ev){
   if(!inActiveRegion(ev.city)) return false;
   if(activeCats.size>0&&!activeCats.has(ev.category)) return false;
   if(activeCost==="free"&&ev.cost!=="free") return false;
+  if(activeHoliday&&isHolidaySeason()&&!isHolidayEvent(ev)) return false;
   if(!ageMatches(ev)) return false;
   if(!matchesSearch(ev)) return false;
   return true;
@@ -2751,6 +2778,7 @@ function updateActiveCount(){
   let count=activeCities.size+activeAges.size+activeCats.size;
   if(activeCost!=="all") count++;
   if(activeWhen!=="all") count++;
+  if(activeHoliday&&isHolidaySeason()) count++;
   const badge=document.getElementById("activeCount");
   if(count>0){ badge.textContent=count; badge.classList.add("show"); } else { badge.classList.remove("show"); }
 }
@@ -2797,7 +2825,7 @@ function handleEventDeepLink(){
 
   if(!card){
     activeCities.clear(); activeAges.clear(); activeCats.clear();
-    activeCost = 'all'; activeWhen = 'all'; activeRegion = 'all';
+    activeCost = 'all'; activeWhen = 'all'; activeRegion = 'all'; activeHoliday = false;
     renderAll();
     card = tryFind();
   }
@@ -3208,7 +3236,7 @@ function showLinkPopover(anchorEl,url){
 
 const FILTER_STORAGE_KEY="playroute-filters-v1";
 function saveFilterPrefs(){
-  try{ localStorage.setItem(FILTER_STORAGE_KEY,JSON.stringify({cities:[...activeCities],ages:[...activeAges],cats:[...activeCats],cost:activeCost,when:activeWhen,region:activeRegion})); }catch(e){}
+  try{ localStorage.setItem(FILTER_STORAGE_KEY,JSON.stringify({cities:[...activeCities],ages:[...activeAges],cats:[...activeCats],cost:activeCost,when:activeWhen,region:activeRegion,holiday:activeHoliday})); }catch(e){}
   showStickyFilterCoachmark(); // trigger 1: first-ever filter change
 }
 function loadFilterPrefs(){
@@ -3223,6 +3251,7 @@ function loadFilterPrefs(){
     // should land on the same lightweight default a first-time visitor
     // gets, not silently the heaviest view.
     activeCats=new Set(p.cats||[]); activeCost=p.cost||"all"; activeWhen=p.when||"week";
+    activeHoliday=!!p.holiday&&isHolidaySeason(); // a December pick doesn't follow them into January
     // trigger 2: saved filters from a visit before this tip existed are
     // re-applying right now -- tell them why, this once.
     setTimeout(showStickyFilterCoachmark, 1500);
@@ -3234,13 +3263,61 @@ function init(){
   document.getElementById("regionLabel").hidden = !showRegion;
   document.getElementById("regionFilters").hidden = !showRegion;
   if(showRegion) renderChips("regionFilters",regionOptions(),activeRegion,(v)=>{ga('filter_change',{filter_type:'region',filter_value:v});setRegion(v);saveFilterPrefs();renderAll();});
+  const showHoliday = isHolidaySeason() && events.some(isHolidayEvent);
+  document.getElementById("holidayLabel").hidden = !showHoliday;
+  document.getElementById("holidayFilters").hidden = !showHoliday;
+  if(showHoliday) renderChips("holidayFilters",[{id:"all",label:"Everything"},{id:"holiday",label:"🎅 Santa & holiday fun"}],activeHoliday?"holiday":"all",(v)=>{ga('filter_change',{filter_type:'holiday',filter_value:v});activeHoliday=v==="holiday";saveFilterPrefs();renderAll();});
   renderChips("whenFilters",dateRangeOptions(),activeWhen,(v)=>{ga('filter_change',{filter_type:'when',filter_value:v});activeWhen=v;saveFilterPrefs();renderAll();});
   renderChips("cityFilters",cityOptions(),activeCities,(v)=>{ga('filter_change',{filter_type:'city',filter_value:v,selected:!activeCities.has(v)});toggleFilterValue(activeCities,v);saveFilterPrefs();renderAll();});
   renderChips("ageFilters",ageOptions(),activeAges,(v)=>{ga('filter_change',{filter_type:'age',filter_value:v,selected:!activeAges.has(v)});toggleFilterValue(activeAges,v);saveFilterPrefs();renderAll();});
   renderChips("catFilters",catOptions(),activeCats,(v)=>{ga('filter_change',{filter_type:'cat',filter_value:v,selected:!activeCats.has(v)});toggleFilterValue(activeCats,v);saveFilterPrefs();renderAll();});
   renderChips("costFilters",costOptions(),activeCost,(v)=>{ga('filter_change',{filter_type:'cost',filter_value:v});activeCost=v;saveFilterPrefs();renderAll();});
 }
-function renderAll(){ init(); updateActiveCount(); renderFeed(); renderPlaygrounds(); renderHikes(); }
+function renderAll(){ init(); updateActiveCount(); renderHolidayNudge(); renderFeed(); renderPlaygrounds(); renderHikes(); }
+
+// Holiday nudge: a dismissible card above the feed (Nov 15 - Dec 31) pointing at the
+// Holiday filter, with the same drifting snow as holiday event cards. Hidden while the
+// filter is on or a search is running; "Not now"/close hides it for the rest of the year.
+const HOLIDAY_NUDGE_KEY = "pr_holidayNudgeDismissed_" + new Date().getFullYear();
+function renderHolidayNudge(){
+  const el = document.getElementById("holidayNudge");
+  if(!el) return;
+  let dismissed = false;
+  try{ dismissed = !!localStorage.getItem(HOLIDAY_NUDGE_KEY); }catch(e){}
+  const n = isHolidaySeason() ? events.filter(e => isHolidayEvent(e) && inActiveRegion(e.city)).length : 0;
+  if(dismissed || activeHoliday || activeSearch || n === 0){ el.innerHTML = ""; return; }
+  if(el.firstElementChild) return;
+  el.innerHTML = `
+    <section class="area-announce holiday-nudge has-snow" role="region" aria-label="Holiday events">
+      <div class="area-announce-mark" aria-hidden="true">🎅</div>
+      <div class="area-announce-body">
+        <div class="area-announce-eyebrow">Holiday fun</div>
+        <h3 class="area-announce-title">Find Santa, parades and holiday lights</h3>
+        <p class="area-announce-text">${n} holiday ${n === 1 ? "event" : "events"} coming up: Santa visits, parades, light shows and more.</p>
+        <div class="area-announce-actions">
+          <button type="button" class="area-announce-btn" onclick="showHolidayEvents()">Show holiday events</button>
+          <button type="button" class="area-announce-later" onclick="dismissHolidayNudge('later')">Not now</button>
+        </div>
+      </div>
+      <button type="button" class="area-announce-close" aria-label="Dismiss" onclick="dismissHolidayNudge('close')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </section>`;
+  ga('holiday_nudge', {action:'shown', count:n});
+}
+function dismissHolidayNudge(how){
+  try{ localStorage.setItem(HOLIDAY_NUDGE_KEY, "true"); }catch(e){}
+  const el = document.getElementById("holidayNudge");
+  if(el) el.innerHTML = "";
+  ga('holiday_nudge', {action: how || 'close'});
+}
+function showHolidayEvents(){
+  ga('holiday_nudge', {action:'show_events'});
+  activeHoliday = true;
+  activeWhen = "all"; // holiday events run all month, not just the next 7 days
+  saveFilterPrefs();
+  renderAll();
+  const top = document.getElementById("section-events");
+  if(top) top.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block:"start"});
+}
 
 // Tracks distinct calendar days visited (not page loads) to rotate the
 // feedback callout's copy and switch the coffee ask once someone's clearly
