@@ -150,6 +150,8 @@ keep reads proportional to traffic:
   **Little Grove** (`little_grove`, Erie) reads ONLY its Sawyer drop-in calendar (owner's call: not the website text). `direct: true`
   (no iframe), phone-size `viewport` (Sawyer's date-grouped list), `useExtractedAges` (Sawyer's "0 mo – 1 yrs"), each session
   queued as a dated item (start time only; Sawyer shows no end times). `horizonDays: 7`: only the next week is extracted/queued. `titleSuffixRe` strips Sawyer's "- MUST ALSO BOOK OPEN PLAY" from titles (owner: distracting) and adds it to the description instead.
+  `promo` (owner, Dec 2026): every Little Grove description starts with "Use code PLAYROUTE for 10% off your visit (through
+  Dec 31)." on sessions dated through `promo.until` (2026-12-31), so it stops on its own. Any studio can set `promo`.
   Slow Browser Run sources can set `gotoWait`/`gotoTimeoutMs`/`settleMs`/`extractTimeoutMs`/`deadlineMs`: the admin Run goes
   through Cloudflare's 100 s request limit, and past it the browser shows "Failed to fetch" with nothing logged.
   `/internal/run-source` skips verification when the run errored.
