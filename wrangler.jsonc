@@ -4,8 +4,17 @@
   "compatibility_date": "2026-06-01",
 
   "assets": {
-    "directory": "./public"
+    "directory": "./public",
+    // /e/<id> share pages serve index.html through the Worker with the event's
+    // og: tags (handleSharePage), so the Worker needs to read the static assets.
+    "binding": "ASSETS"
   },
+
+  // Share-card fonts (src/og-fonts/*.woff) load as ArrayBuffers for satori.
+  // The .wasm files (satori layout, resvg) use wrangler's default wasm rule.
+  "rules": [
+    { "type": "Data", "globs": ["**/*.woff"], "fallthrough": true }
+  ],
 
   "d1_databases": [
     {
