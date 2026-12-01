@@ -299,6 +299,17 @@ keep reads proportional to traffic:
   ground band full-bleed, art in the 80% safe zone), `favicon.ico/-16/-32.png` (no wordmark, unreadable that small),
   `manifest.webmanifest` (`short_name` Playroute, `start_url` `/?src=homescreen`). Art: "Flatirons at dusk" + Playfair wordmark.
   Linked from index.html, partners.html and the SEO day pages. Existing home-screen bookmarks keep the old tile until re-added.
+- **Share preview cards** (Dec 2026, `src/share-card.js` + `src/og-render.js`): the app's Share button hands out
+  `/e/<id>`. The Worker serves index.html there (via the `ASSETS` binding + HTMLRewriter) with the event's og:/twitter:
+  tags, then a script right after `<meta charset>` rewrites the address to `/?event=<id>` so the existing deep link runs
+  (no reload; crawlers don't run JS). `og:image` is `/og/e/<id>.png?v=<hash>`: a 1200x630 card drawn with satori + resvg
+  (title, day/time/city, the app's icon for the event, ages + venue, FREE pill). Cached at the edge, then in R2
+  `PHOTOS` under `og-cards/` keyed by content hash, so an edited event gets a new image URL. `/og/default.png` is the
+  site card (index.html and the SEO day pages). Beta-town events redirect home while `DENVER_METRO_PUBLIC` is off.
+  Colors and icons are copied from index.html (`COLORS`, `SHARE_ICONS`, icon keywords): keep them in sync. Bump
+  `CARD_VERSION` after a layout change. **satori is pinned to 0.32.0**: 0.33+ uses harfbuzzjs, which can't load its
+  wasm in Workers. Fonts are latin `.woff` files in `src/og-fonts/` (a `Data` rule in wrangler.jsonc); emoji are stripped.
+  Preview a card locally with `npx wrangler dev` and open `/og/e/<id>.png`.
 - The owner's goal metric is daily active users; Google Analytics is the source of truth.
 - **Playroute's Picks** (paid partner placements) live in D1 `partner_previews`, managed in admin > Partners.
   A Pick runs only when approved by the partner (`/partners/preview/<token>`), marked paid, and within

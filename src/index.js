@@ -14,8 +14,10 @@ import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSes
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
 import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
 import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
-import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplDayListUrl, dplDays, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES, denverMetroVisible, gateDenverMetro } from "./denver-sources.js";
+import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplDayListUrl, dplDays, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES, DENVER_METRO_PUBLIC, denverMetroVisible, gateDenverMetro } from "./denver-sources.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
+import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
+import { renderCardPng } from "./og-render.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
 const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
@@ -7433,7 +7435,7 @@ async function handleSeoDayPage(env, slug, kind, url) {
 <meta name="description" content="${escapeHtml(desc)}">
 <link rel="canonical" href="${pageUrl}">
 <meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(desc)}">
-<meta property="og:url" content="${pageUrl}"><meta property="og:type" content="website"><meta property="og:image" content="${SEO_SITE}/hero-flatirons.jpg">
+<meta property="og:url" content="${pageUrl}"><meta property="og:type" content="website"><meta property="og:image" content="${SEO_SITE}${DEFAULT_IMAGE_PATH}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">${jsonLd}</script>
 <style>
 :root{--ink:#1F2A22;--muted:#5B6660;--line:#DDE3DE;--bg:#F6F4EE;--link:#3F6E8C}
@@ -7456,6 +7458,113 @@ ${list.length > shown.length ? `<p>${list.length - shown.length} more in the app
 <footer>Times are Mountain Time. Details come from each venue; check the source before you go. Updated ${new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: TZ })} MT.</footer>
 </main></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": `public, max-age=${SEO_PAGE_TTL}`, ...CORS_HEADERS } });
+}
+// ── Share preview cards (Dec 2026, src/share-card.js) ─────────────────────
+// /e/<id> is the link the app's Share button hands out. Crawlers don't run JS,
+// so the Worker serves the app's own index.html with the og:/twitter: tags
+// swapped for the event's (title, when, and a generated card image at
+// /og/e/<id>.png). A one-line script then rewrites the address to
+// /?event=<id> before anything else runs, so the app's existing deep link
+// opens the event card with no second page load.
+const SHARE_PAGE_TTL = 900;
+const SHARE_EVENT_COLS = "id, title, source, city, category, cost, age_min, age_max, day_of_week, start_time, recurrence, event_date";
+async function loadShareEvent(env, url, id) {
+  const ev = await env.DB.prepare(`SELECT ${SHARE_EVENT_COLS} FROM events WHERE id = ?`).bind(id).first();
+  if (!ev || ev.recurrence === "irregular") return null;
+  // Feature flag: Denver-metro beta towns stay hidden until DENVER_METRO_PUBLIC
+  // (?ff_denver=1 previews), same as /api/events.
+  if (!denverMetroVisible(url) && DENVER_METRO_BETA_CITIES.has(ev.city)) return null;
+  return ev;
+}
+async function handleSharePage(env, url, id) {
+  const ev = await loadShareEvent(env, url, id);
+  const ff = url.searchParams.get("ff_denver") === "1" && denverMetroVisible(url) ? "&ff_denver=1" : "";
+  if (!ev || !env.ASSETS) return Response.redirect(`${url.origin}/${ev ? `?event=${id}${ff}` : ""}`, 302);
+  const data = shareCardData(ev);
+  const meta = shareMeta(ev, data);
+  const pageUrl = `${url.origin}/e/${id}`;
+  const imageUrl = `${url.origin}/og/e/${id}.png?v=${cardHash(data)}`;
+  const shell = await env.ASSETS.fetch(new Request(`${url.origin}/`, { method: "GET" }));
+  if (!shell.ok) return Response.redirect(`${url.origin}/?event=${id}${ff}`, 302);
+  // setAttribute escapes quotes but not "&", so escape it here ("Art & Play").
+  const setContent = (value) => ({ element(el) { el.setAttribute("content", String(value).replace(/&/g, "&amp;")); } });
+  const appPath = `/?event=${id}${ff}`;
+  const res = new HTMLRewriter()
+    .on("meta[charset]", { element(el) { el.after(`<script>history.replaceState(null,"",${JSON.stringify(appPath)}+location.hash)</script>`, { html: true }); } })
+    .on("title", { element(el) { el.setInnerContent(meta.title); } })
+    .on('meta[name="description"]', setContent(meta.description))
+    .on('meta[property="og:title"]', setContent(meta.title))
+    .on('meta[property="og:description"]', setContent(meta.description))
+    .on('meta[property="og:url"]', setContent(pageUrl))
+    .on('meta[property="og:image"]', setContent(imageUrl))
+    .on('meta[property="og:image:alt"]', setContent(`${data.title}: ${data.when}`))
+    .on('meta[name="twitter:title"]', setContent(meta.title))
+    .on('meta[name="twitter:description"]', setContent(meta.description))
+    .on('meta[name="twitter:image"]', setContent(imageUrl))
+    .transform(shell);
+  const headers = new Headers(res.headers);
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Cache-Control", `public, max-age=${SHARE_PAGE_TTL}`);
+  headers.delete("ETag");
+  return new Response(res.body, { status: 200, headers });
+}
+// Card PNGs: edge cache, then R2 (PHOTOS, og-cards/...), then render. The R2
+// key carries the content hash, so an edited event gets a fresh card and a
+// repeat share never re-renders. id === null is the site-wide default card.
+async function handleShareImage(env, ctx, url, id) {
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request(url.toString(), { method: "GET" });
+  if (cache) {
+    const hit = await cache.match(cacheKey);
+    if (hit) return hit;
+  }
+  const ev = id == null ? null : await loadShareEvent(env, url, id);
+  let tree, hash, r2Key;
+  if (ev) {
+    const data = shareCardData(ev);
+    hash = cardHash(data);
+    tree = shareCardTree(data);
+    r2Key = `og-cards/e/${id}-${hash}.png`;
+  } else {
+    const region = DENVER_METRO_PUBLIC ? "Boulder County & the Denver metro" : "Boulder County & beyond";
+    hash = cardHash({ region });
+    tree = defaultCardTree({ region });
+    r2Key = `og-cards/default-${hash}.png`;
+  }
+  let png = null;
+  try {
+    const stored = env.PHOTOS ? await env.PHOTOS.get(r2Key) : null;
+    if (stored) png = await stored.arrayBuffer();
+  } catch (err) {
+    console.error("og card R2 read failed", err);
+  }
+  if (!png) {
+    try {
+      png = await renderCardPng(tree);
+    } catch (err) {
+      console.error("og card render failed", id, err);
+      return Response.redirect(`${url.origin}/hero-flatirons.jpg`, 302);
+    }
+    if (env.PHOTOS) {
+      const put = env.PHOTOS.put(r2Key, png, { httpMetadata: { contentType: "image/png" } }).catch((err) => console.error("og card R2 write failed", err));
+      if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
+    }
+  }
+  // A URL with the current hash never changes; anything else (no ?v, an old
+  // hash, a missing event) may, so it gets a short TTL.
+  const fixed = url.searchParams.get("v") === hash;
+  const res = new Response(png, {
+    headers: {
+      "Content-Type": "image/png",
+      "Cache-Control": `public, max-age=${fixed ? 7 * 86400 : 3600}`,
+      "Access-Control-Allow-Origin": "*"
+    }
+  });
+  if (cache) {
+    const put = cache.put(cacheKey, res.clone());
+    if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
+  }
+  return res;
 }
 async function seoCityList(env) {
   const { results } = await env.DB.prepare(`SELECT DISTINCT city FROM events WHERE city IS NOT NULL AND city != '' AND recurrence != 'irregular'`).all();
@@ -7603,7 +7712,7 @@ const worker = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const ttl = request.method === "GET"
-      ? (EDGE_CACHE_TTLS[url.pathname] ?? (SEO_PATH_RE.test(url.pathname) ? SEO_PAGE_TTL : undefined))
+      ? (EDGE_CACHE_TTLS[url.pathname] ?? (SEO_PATH_RE.test(url.pathname) ? SEO_PAGE_TTL : SHARE_PATH_RE.test(url.pathname) ? SHARE_PAGE_TTL : undefined))
       : undefined;
     if (!ttl || typeof caches === "undefined") return worker.route(request, env, ctx);
     const bypass = url.searchParams.get("fresh") === "1";
@@ -7673,6 +7782,13 @@ const worker = {
       {
         const m = SEO_PATH_RE.exec(url.pathname);
         if (m && request.method === "GET") return await handleSeoDayPage(env, m[1] || null, m[2], url);
+      }
+      if (request.method === "GET") {
+        const m = SHARE_PATH_RE.exec(url.pathname);
+        if (m) return await handleSharePage(env, url, Number(m[1]));
+        const img = SHARE_IMAGE_RE.exec(url.pathname);
+        if (img) return await handleShareImage(env, ctx, url, Number(img[1]));
+        if (url.pathname === DEFAULT_IMAGE_PATH) return await handleShareImage(env, ctx, url, null);
       }
       if (url.pathname === "/robots.txt") {
         return new Response(
