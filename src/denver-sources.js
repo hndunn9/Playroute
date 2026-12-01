@@ -21,8 +21,8 @@ export const DENVER_METRO_BETA_CITIES = new Set(["Denver", "Lakewood", "Golden",
 // (or to /api/events, /denver/today, ...). The newsletter and the town-less
 // day pages stay Boulder-area either way. Scrapers, the review queue and
 // admin are not gated, so beta events can be reviewed and approved ahead of
-// launch.
-export const DENVER_METRO_PUBLIC = false;
+// launch. Launched 2026-12-01 (PR #119, holiday-lights season).
+export const DENVER_METRO_PUBLIC = true;
 export function denverMetroVisible(url) {
   if (DENVER_METRO_PUBLIC) return true;
   try { return !!url && url.searchParams.get("ff_denver") === "1"; } catch (e) { return false; }

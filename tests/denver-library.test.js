@@ -77,14 +77,15 @@ test("blank campus falls back to the location as the branch", () => {
   assert.equal(row.source, "Denver Public Library — Ross-Broadway Branch Library");
 });
 
-test("feature flag: beta towns hidden unless the flag or ?ff_denver=1", async () => {
+test("feature flag: launched, so beta towns are visible to everyone", async () => {
   const { DENVER_METRO_PUBLIC, denverMetroVisible, gateDenverMetro } = await import("../src/denver-sources.js");
   const rows = [{ city: "Boulder" }, { city: "Denver" }, { city: "Lakewood" }, { city: "Arvada" }];
-  assert.equal(DENVER_METRO_PUBLIC, false);
-  assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events")), false);
-  assert.equal(denverMetroVisible(null), false);
+  assert.equal(DENVER_METRO_PUBLIC, true); // launched 2026-12-01
+  assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events")), true);
+  assert.equal(denverMetroVisible(null), true);
   assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events?ff_denver=1")), true);
-  assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events?ff_denver=0")), false);
+  assert.equal(denverMetroVisible(new URL("https://playroute.co/api/events?ff_denver=0")), true);
+  // gating itself still works if the flag is ever turned back off:
   assert.deepEqual(gateDenverMetro(rows, false).map((r) => r.city), ["Boulder", "Arvada"]);
   assert.equal(gateDenverMetro(rows, true).length, 4);
 });

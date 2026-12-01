@@ -225,7 +225,7 @@ keep reads proportional to traffic:
   (public/index.html); keep them in sync. The app's Area row (Boulder area / Denver metro · Beta / All) only
   shows once a Denver-metro town has events; new visitors start in the Boulder area; `?region=` sets it.
   Town-less SEO day pages and the newsletter stay Boulder-area only; `/<denver-town>/today` links back with `region=denver`.
-  **Feature flag `DENVER_METRO_PUBLIC`** (src/denver-sources.js, default false): while off, /api/events,
+  **Feature flag `DENVER_METRO_PUBLIC`** (src/denver-sources.js; **on since 2026-12-01**, PR #119): while off, /api/events,
   /api/playgrounds, /api/hikes drop beta-town rows, `/<beta-town>/...` day pages 404, and sitemap/llms.txt omit
   them, so the Area row and the one-time "now reaches the Denver metro" card (`initAreaAnnouncement`, seen key
   `pr_denverMetroAnnounceSeen`) never appear. `?ff_denver=1` previews everything on one page load (never sets the
@@ -275,6 +275,13 @@ keep reads proportional to traffic:
   with a decorative countdown chip (`#winterChip`, text only): "N sleeps till Santa" through the 23rd, "Santa comes
   tonight!" on the 24th, "Happy holidays!" on the 25th (kept religion-neutral on purpose), then "Happy holidays" and no sleigh (`season-winter-after`).
   Reduced motion hides the sleigh and freezes snow. No theme Jan–Aug. Preview `?season=fall|harvest|winter|off`.
+- **Holiday filter + nudge** (Dec 2026, public/index.html): Nov 15–Dec 31 (`isHolidaySeason`, `?season=winter` previews), a
+  "Holiday" filter row ("🎅 Santa & holiday fun") appears when any event matches `isHolidayEvent` = `wantsSnow` plus
+  `HOLIDAY_EXTRA_RE` (parades, light shows). `#holidayNudge` is an `.area-announce.holiday-nudge.has-snow` card (same card
+  snow) above the feed, with twinkling lights across the top and a sleigh that glides once along a snowbank lane UNDER the
+  buttons (owner: not across the text, and keep the lane tight, 24px). Colors are `--holiday-*` tokens on `:root` (not
+  `.season-winter`, which starts Dec 1). Reduced motion: lights stay lit, no sleigh; "Show holiday events" turns the filter on and sets When to Anytime. Dismissal is per year
+  (`pr_holidayNudgeDismissed_<year>`). GA4: `holiday_nudge` (shown/show_events/later/close), `filter_change` type `holiday`.
 - **Card icons** (`blazes` + `SMART_ICON_KEYWORDS` in public/index.html): title keywords pick seasonal art; the first match wins and
   filtering still uses `category`. `winter` (snowflake, `--icon-winter`) matches holiday markets/craft fairs/art fairs/gift
   fests/WinterFest, only for events dated Nov–Jan (`iconMonth`). `pumpkin` only shows Sep–Oct (owner: not in November).
