@@ -170,8 +170,10 @@ keep reads proportional to traffic:
   Worker fetches. Both now go through `fetchTextWithFallback(env, url, headers, label)`: browser-like headers first,
   then Browser Run `/content` on 401/403/429/451 (JSON is unwrapped from Chrome's `<pre>`). Through Browser Run JCPL
   reads at most `JCPL_MAX_PAGES_VIA_BROWSER` (8) pages, one at a time, so a blocked week covers the soonest events.
-  Warrior Playground's `/events` page 404'd; the runner now reads every page in `WARRIOR_PAGES` that loads (homepage,
-  calendar, Pike13 class page) and only errors when none load or none mention the drop-ins.
+- **Warrior Playground** (`warrior_playground`, Dec 2026): the schedule moved to `warriorplayground.com/schedule-page`, a
+  JS widget (Pike13/LeadConnector). It runs headless as a `WELLNESSLIVING_STUDIOS` entry: `frameRe` reads a matching iframe
+  if there is one, `includeRe` keeps only public drop-ins (Open Gym/Play, Parents Night Out, Community/Challenge Night),
+  `skipRe` drops members-only sessions ("free for members" on a public session is fine). 30-day horizon.
 - **Subrequest budget:** `runSources` preloads seen dedup keys and a live-events index once per
   run (`preloadIngestIndex`) and checks duplicates in memory, so a run costs ~1 D1 call per NEW
   item instead of ~5 per candidate. Verification only judges live events up to the feed's
