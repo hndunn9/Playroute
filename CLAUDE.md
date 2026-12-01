@@ -276,7 +276,9 @@ keep reads proportional to traffic:
 - **Holiday filter + nudge** (Dec 2026, public/index.html): Nov 15–Dec 31 (`isHolidaySeason`, `?season=winter` previews), a
   "Holiday" filter row ("🎅 Santa & holiday fun") appears when any event matches `isHolidayEvent` = `wantsSnow` plus
   `HOLIDAY_EXTRA_RE` (parades, light shows). `#holidayNudge` is an `.area-announce.holiday-nudge.has-snow` card (same card
-  snow) above the feed; "Show holiday events" turns the filter on and sets When to Anytime. Dismissal is per year
+  snow) above the feed, with twinkling lights across the top and a sleigh that glides once along a snowbank lane UNDER the
+  buttons (owner: not across the text, and keep the lane tight, 24px). Colors are `--holiday-*` tokens on `:root` (not
+  `.season-winter`, which starts Dec 1). Reduced motion: lights stay lit, no sleigh; "Show holiday events" turns the filter on and sets When to Anytime. Dismissal is per year
   (`pr_holidayNudgeDismissed_<year>`). GA4: `holiday_nudge` (shown/show_events/later/close), `filter_change` type `holiday`.
 - **Card icons** (`blazes` + `SMART_ICON_KEYWORDS` in public/index.html): title keywords pick seasonal art; the first match wins and
   filtering still uses `category`. `winter` (snowflake, `--icon-winter`) matches holiday markets/craft fairs/art fairs/gift
