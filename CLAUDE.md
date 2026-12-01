@@ -223,7 +223,7 @@ keep reads proportional to traffic:
   (public/index.html); keep them in sync. The app's Area row (Boulder area / Denver metro · Beta / All) only
   shows once a Denver-metro town has events; new visitors start in the Boulder area; `?region=` sets it.
   Town-less SEO day pages and the newsletter stay Boulder-area only; `/<denver-town>/today` links back with `region=denver`.
-  **Feature flag `DENVER_METRO_PUBLIC`** (src/denver-sources.js, default false): while off, /api/events,
+  **Feature flag `DENVER_METRO_PUBLIC`** (src/denver-sources.js; **on since 2026-12-01**, PR #119): while off, /api/events,
   /api/playgrounds, /api/hikes drop beta-town rows, `/<beta-town>/...` day pages 404, and sitemap/llms.txt omit
   them, so the Area row and the one-time "now reaches the Denver metro" card (`initAreaAnnouncement`, seen key
   `pr_denverMetroAnnounceSeen`) never appear. `?ff_denver=1` previews everything on one page load (never sets the
