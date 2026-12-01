@@ -2125,96 +2125,12 @@ async function fetchAndScanAthleticAdventures(env) {
 }
 SOURCE_RUNNERS.athletic_adventures = async (env) => fetchAndScanAthleticAdventures(env);
 
-// --- Warrior Playground (Longmont) -- monthly drop-in nights ---
-// Their Pike13 schedule has no public feed (API returns 401), so this reads
-// the plain-text events page and turns "2nd Friday of each month"-style
-// wording into the next two dated occurrences for review. Only the paid-
-// per-night events are included -- not memberships, classes or teams.
-// If the wording for a program can't be found, a single "check this"
-// item is queued instead of guessing.
-const WARRIOR_EVENTS_URL = "https://www.warriorplayground.com/events";
-const WARRIOR_DROPINS = [
-  { title: "Parents Night Out", nameRe: /parents?['’]?\s*night\s*out/i, ages: [5, 13], defaultTime: "18:00", url: "https://warriorplayground.pike13.com/group_classes/305466" },
-  { title: "Community Night", nameRe: /community\s*(course\s*)?night|compunity/i, ages: [5, 18], defaultTime: "18:00", url: "https://www.warriorplayground.com/" }
-];
-const ORDINAL_WORDS = { "1st": "first", first: "first", "2nd": "second", second: "second", "3rd": "third", third: "third", "4th": "fourth", fourth: "fourth", last: "last" };
-function parseTimeLabel(txt) {
-  const m = String(txt || "").match(/(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m/i);
-  if (!m) return null;
-  let h = +m[1];
-  const ap = m[3].toLowerCase();
-  if (ap === "p" && h !== 12) h += 12;
-  if (ap === "a" && h === 12) h = 0;
-  return `${String(h).padStart(2, "0")}:${m[2] || "00"}`;
-}
-// The /events page 404'd on Nov 8 2026 (site redesign). Read every page that
-// still answers and search them all for the drop-in names; only error if none load.
-const WARRIOR_PAGES = [WARRIOR_EVENTS_URL, "https://www.warriorplayground.com/", "https://www.warriorplayground.com/calendar",
-  "https://www.warriorplayground.com/special-events", "https://warriorplayground.pike13.com/group_classes/305466"];
-async function fetchAndScanWarriorPlayground() {
-  const statuses = [];
-  const texts = await Promise.all(WARRIOR_PAGES.map(async (u) => {
-    try {
-      const r = await fetch(u, { headers: { "User-Agent": BROWSERLIKE_UA }, signal: AbortSignal.timeout(15000) });
-      statuses.push(`${u.replace(/^https:\/\//, "")} ${r.status}`);
-      return r.ok ? stripHtmlToText(await r.text()) : "";
-    } catch (e) { statuses.push(`${u.replace(/^https:\/\//, "")} ${e.message}`); return ""; }
-  }));
-  const text = texts.filter(Boolean).join("\n");
-  if (!text) throw new Error(`Warrior Playground: no page loaded (${statuses.join("; ")})`);
-  if (!WARRIOR_DROPINS.some((p) => p.nameRe.test(text))) {
-    throw new Error(`Warrior Playground: pages load but none mention Parents Night Out or Community Night (${statuses.join("; ")})`);
-  }
-  const out = [];
-  const now = new Date();
-  for (const p of WARRIOR_DROPINS) {
-    const at = text.search(p.nameRe);
-    const chunk = at >= 0 ? text.slice(at, at + 400) : "";
-    const m = chunk.match(/\b(1st|2nd|3rd|4th|first|second|third|fourth|last)\s+(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/i);
-    if (!m) {
-      out.push({
-        title: `Warrior Playground: couldn't read the ${p.title} schedule`,
-        source: "Warrior Playground", city: "Longmont", category: "rec", cost: "paid",
-        age_min: p.ages[0], age_max: p.ages[1], day_of_week: "Friday",
-        start_time: p.defaultTime, display_time: "See note", recurrence: "weekly",
-        note: `The events page no longer says which week ${p.title} runs. Check https://www.warriorplayground.com/ and add it by hand.`,
-        source_url: "https://www.warriorplayground.com/", raw_excerpt: chunk.slice(0, 300) || text.slice(0, 300)
-      });
-      continue;
-    }
-    const ordinal = ORDINAL_WORDS[m[1].toLowerCase()];
-    const dayName = m[2][0].toUpperCase() + m[2].slice(1).toLowerCase();
-    const parsedTime = parseTimeLabel(chunk.slice(m.index));
-    const startTime = parsedTime || p.defaultTime;
-    const priceM = chunk.match(/\$\d+/);
-    let cursor = now;
-    for (let i = 0; i < 2; i++) {
-      const occ = getNextMonthlyOrdinalWeekday(ordinal, DAY_INDEX[dayName], startTime, cursor, 3 * 36e5);
-      if (!occ) break;
-      const dateStr = toMountainDateStr(occ);
-      out.push({
-        title: p.title,
-        source: "Warrior Playground",
-        city: "Longmont",
-        category: "rec",
-        cost: "paid",
-        age_min: p.ages[0],
-        age_max: p.ages[1],
-        day_of_week: dayName,
-        start_time: startTime,
-        display_time: (/* @__PURE__ */ new Date(`2000-01-01T${startTime}:00`)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
-        recurrence: "dated",
-        event_date: dateStr,
-        note: `${m[1]} ${dayName} of every month at Warrior Playground${priceM ? `, ${priceM[0]} for non-members` : ""}. Free for members.`,
-        source_url: p.url,
-        _assumedTime: !parsedTime
-      });
-      cursor = new Date(occ.getTime() + 864e5);
-    }
-  }
-  return out;
-}
-SOURCE_RUNNERS.warrior_playground = async () => fetchAndScanWarriorPlayground();
+// --- Warrior Playground (Longmont) ---
+// Their schedule is JS-rendered (Pike13 behind warriorplayground.com/schedule-page,
+// no public feed: API 401, and the old /events page now lists only Challenge
+// Nights), so it runs through Browser Run like the other studios: see
+// WELLNESSLIVING_STUDIOS.warrior_playground below. Members-only sessions are skipped.
+SOURCE_RUNNERS.warrior_playground = async (env) => runWellnessLivingStudio(env, "warrior_playground");
 
 // ---------------------------------------------------------------------
 // WellnessLiving studios (Louisville Community Yoga, and later Raising
@@ -2287,6 +2203,32 @@ const WELLNESSLIVING_STUDIOS = {
     deadlineMs: 85000,
     horizonDays: 7, // owner: keep it short -- next week only, which also keeps extraction fast
     linkFallback: "https://www.hisawyer.com/little-grove-1/schedules/widget_calendar?schedule_id=drop-ins"
+  },
+  // Warrior Playground (Longmont): the owner moved the schedule onto
+  // warriorplayground.com/schedule-page (2026-12-01). It's a JS widget, so render
+  // it headless; if it sits in an iframe (Pike13 / LeadConnector), read that
+  // frame instead. Only public drop-in sessions: Open Gym/Open Play, Parents
+  // Night Out, Community Night, Challenge Night. Classes, camps, parties and
+  // anything members-only (title or description) are dropped.
+  warrior_playground: {
+    url: "https://warriorplayground.com/schedule-page",
+    source: "Warrior Playground",
+    city: "Longmont",
+    familyOnly: false,
+    direct: true,
+    frameRe: /pike13|leadconnector|msgsndr|gohighlevel/i,
+    includeRe: /open\s*(gym|play)|parents?['’]?\s*night\s*out|community\s*(course\s*)?night|compunity|challenge\s*night|trunk\s*or\s*treat|late\s*start/i,
+    skipRe: /members?[\s-]*only|only\s+for\s+members|members?\s+exclusive|\bmembers?\s+(open\s*(gym|play))/i, // not "free for members" (public sessions say that)
+    skipMembersOnly: true,
+    useExtractedAges: true,
+    defaultAges: [3, 12],
+    gotoWait: "networkidle2",
+    gotoTimeoutMs: 30000,
+    settleMs: 8000,
+    extractTimeoutMs: 40000,
+    deadlineMs: 85000,
+    horizonDays: 30,
+    linkFallback: "https://warriorplayground.com/schedule-page"
   }
 };
 // Only kid/caregiver offerings belong on Playroute; this studio's list is
@@ -2354,10 +2296,12 @@ async function browserRun(env, action, body, attempt = 0) {
 // the top-level document -- the first live run (2026-09-30) found 0 events
 // for exactly this reason. So: list the page's iframes, and if one points at
 // WellnessLiving, extract from that frame's URL directly.
-async function findWellnessLivingFrame(env, pageUrl) {
+async function findWellnessLivingFrame(env, pageUrl, frameRe = /wellnessliving\.com/i) {
   const result = await browserRun(env, "scrape", {
     url: pageUrl,
-    gotoOptions: { waitUntil: "networkidle0", timeout: 45000 },
+    gotoOptions: frameRe.source === "wellnessliving\\.com"
+      ? { waitUntil: "networkidle0", timeout: 45000 }
+      : { waitUntil: "networkidle2", timeout: 25000 }, // chatty widgets never reach networkidle0
     elements: [{ selector: "iframe" }]
   });
   const srcs = [];
@@ -2368,7 +2312,7 @@ async function findWellnessLivingFrame(env, pageUrl) {
       if (src) srcs.push(src);
     }
   }
-  const wl = srcs.find((u) => /wellnessliving\.com/i.test(u));
+  const wl = srcs.find((u) => frameRe.test(u));
   return { frameUrl: wl ? new URL(wl, pageUrl).toString() : null, srcs };
 }
 
@@ -2537,7 +2481,7 @@ async function wlExtractWithClaude(env, cfg, markdown, today) {
 
 List every upcoming session shown in the schedule itself (not filter lists or menus)${cfg.horizonDays ? `, dated from ${today} through ${addDaysStr(today, cfg.horizonDays - 1)} only` : ""}. The text may contain several \"=== WEEK n: <date range> ===\" sections, one per week of the calendar; use each section's date range to resolve that section's day headings to full dates, and list a session once even if it appears in two sections. It may instead contain \"=== PAGE n of m ===\" sections, one per page of an event list; read every page, and use the dates printed on each card. Where a day heading omits the year, resolve it to the next occurrence on or after today. Use only times actually shown. Set last_date equal to first_date unless that specific listing explicitly says it repeats through a later date.
 
-Return {"events":[{"title","first_date":"YYYY-MM-DD","last_date":"YYYY-MM-DD","weekday","start_time":"HH:MM 24h","end_time":"HH:MM 24h","price","age_min","age_max","description","link"}]}. Copy titles exactly as shown. age_min/age_max are whole years from an age range shown on the session (e.g. "0 mo – 1 yrs" = 0 and 1, "1 – 7 yrs" = 1 and 7); leave them out if none is shown. Copy price text exactly (e.g. "$12/class", "Free"). Skip sessions marked Closed only if their time has already passed today. Return {"events":[]} if no sessions are shown.
+Return {"events":[{"title","first_date":"YYYY-MM-DD","last_date":"YYYY-MM-DD","weekday","start_time":"HH:MM 24h","end_time":"HH:MM 24h","price","age_min","age_max","description","link"}]}. Copy titles exactly as shown. age_min/age_max are whole years from an age range shown on the session (e.g. "0 mo – 1 yrs" = 0 and 1, "1 – 7 yrs" = 1 and 7); leave them out if none is shown. Copy price text exactly (e.g. "$12/class", "Free"). Skip sessions marked Closed only if their time has already passed today. Return {"events":[]} if no sessions are shown.${cfg.skipMembersOnly ? " Leave out any session marked members only, for members, or member exclusive; list public sessions that members can also attend. If a session names a separate non-member price, put that in price." : ""}
 
 ---
 ${markdown.slice(0, 120000)}` }]
@@ -2605,7 +2549,9 @@ async function scrapeWellnessLivingStudio(env, key, stage = {}) {
   const cfg = WELLNESSLIVING_STUDIOS[key];
   const step = (name) => { stage.name = name; stage.at = Date.now(); };
   if (!env) throw new Error("env required for Browser Run");
-  const { frameUrl } = cfg.direct ? { frameUrl: null } : await findWellnessLivingFrame(env, cfg.url);
+  // `direct` pages render themselves; `frameRe` studios still look for an
+  // iframe (using direct only as the fallback when none matches).
+  const { frameUrl } = cfg.direct && !cfg.frameRe ? { frameUrl: null } : await findWellnessLivingFrame(env, cfg.url, cfg.frameRe);
   const target = cfg.frameUrl || frameUrl || cfg.url;
   const today = toMountainDateStr(new Date());
   // Render the widget to Markdown (deterministic, no AI). The widget fetches
@@ -2660,7 +2606,7 @@ async function scrapeWellnessLivingStudio(env, key, stage = {}) {
   }
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/, TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
   const out = [];
-  const dropped = { notFamily: 0, virtual: 0, badDate: 0, past: 0, beyondHorizon: 0, noTime: 0 };
+  const dropped = { notFamily: 0, virtual: 0, membersOnly: 0, notDropIn: 0, badDate: 0, past: 0, beyondHorizon: 0, noTime: 0 };
   for (const it of items) {
     let title = String(it.title || "").trim();
     let suffixNote = "";
@@ -2671,6 +2617,8 @@ async function scrapeWellnessLivingStudio(env, key, stage = {}) {
     const blob = `${title} ${it.description || ""}`;
     if (!title) continue;
     if (WL_SKIP_RE.test(title)) { dropped.virtual++; continue; }
+    if (cfg.skipRe && cfg.skipRe.test(`${title} ${it.description || ""}`)) { dropped.membersOnly++; continue; }
+    if (cfg.includeRe && !cfg.includeRe.test(title)) { dropped.notDropIn++; continue; }
     if (cfg.familyOnly && !WL_FAMILY_RE.test(blob)) { dropped.notFamily++; continue; }
     if (!DATE_RE.test(it.first_date || "")) { dropped.badDate++; continue; }
     const last = DATE_RE.test(it.last_date || "") ? it.last_date : it.first_date;
