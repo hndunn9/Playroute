@@ -1567,7 +1567,7 @@ function wantsSnow(ev){
   return [11,12,1].includes(iconMonth(ev)) && SNOW_TITLE_RE.test(ev.title || "");
 }
 // Holiday filter + nudge: everything that gets the snow, plus parades and light shows.
-const HOLIDAY_EXTRA_RE = /parade|light show|lights? (festival|display|walk|tour)|festival of lights|candy cane|stocking|north pole/i;
+const HOLIDAY_EXTRA_RE = /parade|light show|chanukah|hanukah|lights? (festival|display|walk|tour)|festival of lights|candy cane|stocking|north pole/i;
 function isHolidayEvent(ev){
   if (wantsSnow(ev)) return true;
   return [11,12,1].includes(iconMonth(ev)) && HOLIDAY_EXTRA_RE.test(ev.title || "");
