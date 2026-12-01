@@ -2194,6 +2194,9 @@ const WELLNESSLIVING_STUDIOS = {
     // title and say it in the description instead.
     titleSuffixRe: /\s*[-–—:]?\s*must also book open play\s*$/i,
     titleSuffixNote: "Must also book open play.",
+    // Owner, 2026-12-01: every Little Grove listing advertises the Playroute code
+    // through the end of the year.
+    promo: { text: "Use code PLAYROUTE for 10% off your visit (through Dec 31).", until: "2026-12-31" },
     defaultAges: [0, 7],
     viewport: { width: 430, height: 2400, deviceScaleFactor: 1 },
     gotoWait: "networkidle2",
@@ -2673,7 +2676,10 @@ async function scrapeWellnessLivingStudio(env, key, stage = {}) {
     }
     const price = String(it.price || "").trim();
     const isFree = /\bfree\b/i.test(price) && !/\$\s*[1-9]/.test(price);
-    const note = [String(it.description || "").trim(), price, suffixNote].filter(Boolean).join(" ");
+    // Partner promo code, shown first so a length cap never cuts it; only on sessions
+    // dated on or before promo.until, so it drops off by itself when the offer ends.
+    const promo = cfg.promo && it.first_date <= cfg.promo.until ? cfg.promo.text : "";
+    const note = [promo, String(it.description || "").trim(), price, suffixNote].filter(Boolean).join(" ");
     const ev = {
       title,
       source: cfg.source,
