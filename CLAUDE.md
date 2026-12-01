@@ -174,6 +174,11 @@ keep reads proportional to traffic:
   JS widget (Pike13/LeadConnector). It runs headless as a `WELLNESSLIVING_STUDIOS` entry: `frameRe` reads a matching iframe
   if there is one, `includeRe` keeps only public drop-ins (Open Gym/Play, Parents Night Out, Community/Challenge Night),
   `skipRe` drops members-only sessions ("free for members" on a public session is fine). 30-day horizon.
+  `extractHint` tells the extractor to list only those drop-ins (the page lists every class), `maxTokens: 8000`.
+- **Browser Run extraction returns a tool call** (`WL_SUBMIT_TOOL`, `tool_choice: auto` + instruction, same as the
+  newsletter agent): the API hands back parsed JSON, so a quote in a session description can't break it (Warrior's
+  first run, 2026-12-01, failed JSON.parse on a free-text reply). Text parsing is the fallback; a reply cut off at
+  `max_tokens` now says so instead of a JSON error. Per-studio `extractHint` / `maxTokens` are optional.
 - **Subrequest budget:** `runSources` preloads seen dedup keys and a live-events index once per
   run (`preloadIngestIndex`) and checks duplicates in memory, so a run costs ~1 D1 call per NEW
   item instead of ~5 per candidate. Verification only judges live events up to the feed's

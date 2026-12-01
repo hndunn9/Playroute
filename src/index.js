@@ -2220,6 +2220,10 @@ const WELLNESSLIVING_STUDIOS = {
     includeRe: /open\s*(gym|play)|parents?['’]?\s*night\s*out|community\s*(course\s*)?night|compunity|challenge\s*night|trunk\s*or\s*treat|late\s*start/i,
     skipRe: /members?[\s-]*only|only\s+for\s+members|members?\s+exclusive|\bmembers?\s+(open\s*(gym|play))/i, // not "free for members" (public sessions say that)
     skipMembersOnly: true,
+    // The schedule page lists every class (ninja, preschool movement, strength,
+    // adult fitness). Only ask for the drop-ins, which keeps the reply small.
+    extractHint: "List only Open Gym / Open Play, Parents Night Out, Community Night and Challenge Night sessions (plus one-off holiday open plays); skip every recurring class, camp, team practice and party.",
+    maxTokens: 8000,
     useExtractedAges: true,
     defaultAges: [3, 12],
     gotoWait: "networkidle2",
@@ -2467,6 +2471,33 @@ function addDaysStr(ymd, n) {
 }
 const WL_TIME_RE = /\b\d{1,2}:\d{2}\s*[ap]\.?m\b/i;
 
+// Sessions come back as a tool call, so the API hands us parsed JSON and a stray
+// quote in a session description can't break it (2026-12-01: Warrior Playground's
+// free-text reply failed JSON.parse at "Expected ',' or ']'", same bug the
+// newsletter agent hit on Nov 5). tool_choice stays "auto" plus an instruction:
+// Sonnet 5.5 returns 400 for a forced tool choice. Text parsing is the fallback.
+const WL_SUBMIT_TOOL = {
+  name: "submit_sessions",
+  description: "Submit every session extracted from the schedule.",
+  input_schema: {
+    type: "object",
+    properties: {
+      events: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            ...WL_EVENT_SCHEMA.properties.events.items.properties,
+            age_min: { type: "number", description: "Youngest age in whole years, only if an age range is shown" },
+            age_max: { type: "number", description: "Oldest age in whole years, only if an age range is shown" }
+          },
+          required: ["title", "first_date"]
+        }
+      }
+    },
+    required: ["events"]
+  }
+};
 async function wlExtractWithClaude(env, cfg, markdown, today) {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -2474,14 +2505,15 @@ async function wlExtractWithClaude(env, cfg, markdown, today) {
     headers: { "Content-Type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({
       model: WL_EXTRACT_MODEL,
-      max_tokens: cfg.pageList > 1 ? 12000 : 4096, // a 7-page list holds ~35 cards
-      system: "You extract class and event sessions from a booking widget's rendered text. Reply with only a JSON object, no prose.",
+      max_tokens: cfg.maxTokens || (cfg.pageList > 1 ? 12000 : 4096), // a 7-page list holds ~35 cards
+      system: `You extract class and event sessions from a booking widget's rendered text. Submit them by calling the ${WL_SUBMIT_TOOL.name} tool exactly once. Do not reply with prose.`,
+      tools: [WL_SUBMIT_TOOL], tool_choice: { type: "auto" },
       messages: [{ role: "user", content:
 `Today is ${today} (US Mountain Time). Below is the rendered schedule for ${cfg.source} in ${cfg.city}, Colorado.
 
 List every upcoming session shown in the schedule itself (not filter lists or menus)${cfg.horizonDays ? `, dated from ${today} through ${addDaysStr(today, cfg.horizonDays - 1)} only` : ""}. The text may contain several \"=== WEEK n: <date range> ===\" sections, one per week of the calendar; use each section's date range to resolve that section's day headings to full dates, and list a session once even if it appears in two sections. It may instead contain \"=== PAGE n of m ===\" sections, one per page of an event list; read every page, and use the dates printed on each card. Where a day heading omits the year, resolve it to the next occurrence on or after today. Use only times actually shown. Set last_date equal to first_date unless that specific listing explicitly says it repeats through a later date.
 
-Return {"events":[{"title","first_date":"YYYY-MM-DD","last_date":"YYYY-MM-DD","weekday","start_time":"HH:MM 24h","end_time":"HH:MM 24h","price","age_min","age_max","description","link"}]}. Copy titles exactly as shown. age_min/age_max are whole years from an age range shown on the session (e.g. "0 mo – 1 yrs" = 0 and 1, "1 – 7 yrs" = 1 and 7); leave them out if none is shown. Copy price text exactly (e.g. "$12/class", "Free"). Skip sessions marked Closed only if their time has already passed today. Return {"events":[]} if no sessions are shown.${cfg.skipMembersOnly ? " Leave out any session marked members only, for members, or member exclusive; list public sessions that members can also attend. If a session names a separate non-member price, put that in price." : ""}
+Return {"events":[{"title","first_date":"YYYY-MM-DD","last_date":"YYYY-MM-DD","weekday","start_time":"HH:MM 24h","end_time":"HH:MM 24h","price","age_min","age_max","description","link"}]}. Copy titles exactly as shown. age_min/age_max are whole years from an age range shown on the session (e.g. "0 mo – 1 yrs" = 0 and 1, "1 – 7 yrs" = 1 and 7); leave them out if none is shown. Copy price text exactly (e.g. "$12/class", "Free"). Skip sessions marked Closed only if their time has already passed today. Return {"events":[]} if no sessions are shown.${cfg.extractHint ? ` ${cfg.extractHint}` : ""}${cfg.skipMembersOnly ? " Leave out any session marked members only, for members, or member exclusive; list public sessions that members can also attend. If a session names a separate non-member price, put that in price." : ""}
 
 ---
 ${markdown.slice(0, 120000)}` }]
@@ -2489,6 +2521,9 @@ ${markdown.slice(0, 120000)}` }]
   });
   if (!res.ok) throw new Error(`Anthropic API error ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const data = await res.json();
+  const call = (data.content || []).find((c) => c.type === "tool_use" && c.name === WL_SUBMIT_TOOL.name);
+  if (call && call.input && Array.isArray(call.input.events)) return call.input.events;
+  if (data.stop_reason === "max_tokens") throw new Error(`model reply hit max_tokens (${cfg.maxTokens || 4096}) before finishing; raise maxTokens or narrow extractHint`);
   const text = (data.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
   const m = text.match(/\{[\s\S]*\}/);
   if (!m) throw new Error(`Couldn't parse events from model reply: ${text.slice(0, 200)}`);
