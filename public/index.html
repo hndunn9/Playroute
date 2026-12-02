@@ -1670,7 +1670,7 @@ async function loadData(){
   // is set inside renderFeed() itself, right where the section is built.
   const _srcParam = new URLSearchParams(location.search).get("src");
   const _newsletterSrc = ["newsletter", "today-page"].includes(_srcParam) ? _srcParam : null;
-  fetch(`${API_BASE}/api/pageview`, {method:"POST", keepalive:true, headers:{"Content-Type":"application/json"}, body:JSON.stringify({source:_newsletterSrc, sawRecommended:lastSawRecommended, hadLocal:!!window.__prHadLocal, ...expPayload(), ...cardExpPayload()})}).catch(()=>{});
+  fetch(`${API_BASE}/api/pageview`, {method:"POST", keepalive:true, headers:{"Content-Type":"application/json"}, body:JSON.stringify({source:_newsletterSrc, sawRecommended:lastSawRecommended, hadLocal:!!window.__prHadLocal, ...expPayload()})}).catch(()=>{});
 }
 
 let activeCities = new Set(), activeAges = new Set(), activeCats = new Set();
@@ -3081,16 +3081,9 @@ function sendExpExposureOnce(){
     fetch(`${API_BASE}/api/experiment-exposure`,{method:"POST",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify(expPayload())}).catch(()=>{});
   }catch(e){}
 }
-// ── TIME-LED CARD A/B TEST (2026-10) ── separate from the Recommended test:
-// each browser gets "control" (current cards) or "timeled" (time rail on the
-// left) 50/50 and keeps it. Results: admin > Tests ("Time-led event cards").
-// Primary metric = sessions that click through to a source. To end the test,
-// set CARD_TEST_WINNER to "timeled" or "control" (stops logging, shows it to all).
-// ?ff_cards=timeled / =control previews a variant (not logged).
-const CARD_TEST_WINNER = null;
+// Time-led event cards (time rail on the left) are the only layout since 2026-12-01; the
+// Oct-Dec A/B test that picked them is retired (see README "Past tests").
 const PICKCARD_TEST_WINNER = null;
-const CARD_ARM_KEY = "playroute-exp-cards";
-function getCardArm(){ return getArm('cards'); }
 
 // ── A/B TEST REGISTRY ── add a test with ONE entry here; assignment, GA4
 // reporting (experiment_impression) and stopping all work off this list.
@@ -3104,7 +3097,6 @@ function getCardArm(){ return getArm('cards'); }
 // need their own handler/table per test for now.
 const EXPERIMENTS = {
   recommended: {key: EXP_ARM_KEY, arms: ["treatment","control"], winner: FEATURE_RECOMMENDED_ENABLED ? "treatment" : null},
-  cards:       {key: CARD_ARM_KEY, arms: ["timeled","control"], winner: CARD_TEST_WINNER},
   // Pick card format. Not running until Picks launch: with the flag off
   // the winner is pinned to "standard", so nobody is assigned or logged.
   // To end it after launch, set PICKCARD_TEST_WINNER to "standard" or "visual".
@@ -3134,16 +3126,12 @@ function isTimeledCards(){
     if(ff==='timeled') return true;
     if(ff==='control') return false;
   }catch(e){}
-  return variantFor('cards')==="timeled";
+  return true;
 }
 // Previews (?ff_cards / ?ff_recommended) show a forced variant, so they must
 // not be logged: they used to be recorded under the browser's real arm, which
 // put one variant's behavior into the other variant's numbers.
 function isPreviewing(flag){ try{ return new URLSearchParams(location.search).has(flag); }catch(e){ return false; } }
-function cardExpPayload(){
-  if(CARD_TEST_WINNER || isPreviewing('ff_cards')) return {};
-  return { cardArm: getCardArm(), experimentSessionId: getExpSessionId() };
-}
 
 function isRecommendedFeatureOn(){
   try{
@@ -3213,7 +3201,7 @@ function trackClick(url,meta){
     ga('open_maps', gaItem(meta));
   }
   try{
-    fetch(`${API_BASE}/api/track-click`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_url:url,event_id:meta?.id,event_title:meta?.title,city:meta?.city,category:meta?.category,action:meta?.action,fromRecommended:!!meta?.fromRecommended,...expPayload(),...cardExpPayload()}),keepalive:true}).catch(()=>{});
+    fetch(`${API_BASE}/api/track-click`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_url:url,event_id:meta?.id,event_title:meta?.title,city:meta?.city,category:meta?.category,action:meta?.action,fromRecommended:!!meta?.fromRecommended,...expPayload()}),keepalive:true}).catch(()=>{});
   }catch(err){}
 }
 
