@@ -118,6 +118,8 @@ Configured in `wrangler.jsonc`:
 | `shared_link_open` | Landing via `?event=` link | item_id, found |
 | `recommended_feedback` | 👍/👎 on Recommended | vote |
 | `section_nav` | Events/Playgrounds/Hikes tab | section |
+| `area_announcement_shown` / `_explore` / `_dismiss` | Denver metro announcement card: shown (once per browser), "Explore Denver metro" tapped, "Not now" or X (`how` = later\|close) | preview (shown only) |
+| `area_announcement` | Same card, older single-event form: `action` = shown\|explore\|later\|close. Needs `action` registered as a custom dimension to split; prefer the three events above | action, preview |
 
 Also `experiment_impression` (experiment_id, experiment_variant) once per running A/B test per session, fired with the first GA event of the session. User property: `theme`.
 
