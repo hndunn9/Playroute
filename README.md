@@ -131,3 +131,10 @@ Add one entry to `EXPERIMENTS` in `public/index.html` and read it with `variantF
 - Event-scoped metric (Custom metrics tab): `results_count`.
 - User-scoped: `theme`.
 - Key events (Admin → Data display → Events → mark as key event): `source_click`, `add_to_calendar`, `share`, `sign_up`.
+
+## Past tests
+Finished A/B tests, kept out of admin > Tests. Raw data stays in D1.
+
+| Test | Ran | Result | Decision |
+|---|---|---|---|
+| Time-led event cards (`timeled` vs `control`) | 2026-10-16 to 2026-12-01 | Sessions with a source click: control 256/1,493 (17.1%), timeled 270/1,680 (16.1%), not significant (p ~0.4). Sessions that expanded a card: 30.7% vs 31.4%. Data in D1 `card_experiment_sessions`. | Shipped time-led to 100% (owner's call) |
