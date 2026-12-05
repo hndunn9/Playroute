@@ -244,6 +244,9 @@ keep reads proportional to traffic:
   from existing endpoints; its Coverage runway ranks sources using the `priority`
   and `ease` fields `/api/source-freshness` adds (`enrichSourcesForTriage`).
   Keep every card's element ids when moving things: the loaders write into them.
+  Pipeline opens with the "Source & city freshness" panel expanded (owner, 2026-12-05); the top summary strip
+  (pending / errors / cities / quiet manual sources) and its city alert rows were removed. `/api/coverage-alerts`
+  still feeds Today's signals.
 - Weekly stats are week-to-date (the visitor-hash salt rotates Monday midnight MT),
   so `/api/stats` compares against the same elapsed time last week, not the full week.
 - Recommended-section A/B test: 50/50 random split. Read at **80% confidence**
