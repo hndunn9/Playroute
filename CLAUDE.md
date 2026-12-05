@@ -263,6 +263,7 @@ keep reads proportional to traffic:
   The agent submits via the `submit_draft` tool with `tool_choice: auto` + an instruction: Sonnet 5.5 returns 400 for a forced
   `tool_choice` (`tool`/`any`). Text parsing (`parseAgentReply`) is the fallback.
   Run `node src/newsletter-agent-eval.js` after changing the helpers.
+- **Newsletter offer slot** (the tan strip above the Ko-fi ask, `digestOfferHtml`/`digestOfferText` in src/index.js): shows the Little Grove PLAYROUTE code (10% off, owner 2026-12-05) through `DIGEST_LITTLE_GROVE.until` (2026-12-31, Mountain time), then falls back to the Best Day Ever Kids affiliate line by itself. It is built at send time, so it is not stored in `newsletter_drafts`; a template change must be merged before Sunday's send.
 - **Search** (`public/index.html`): `SEARCH_ALIASES` rewrites zip codes to towns and "north boulder" to "nobo". When a
   query matches nothing at all (ignoring filters), `correctSearch` swaps each unknown word for the closest word in the
   site's own titles/venues/cities (edit distance 1, or 2 for 7+ letters) and keeps it only if that finds results. The

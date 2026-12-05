@@ -4775,6 +4775,33 @@ function digestBadgeHtml(badge) {
   return "";
 }
 
+// Newsletter offer slot (the tan strip above the Ko-fi ask). Owner, 2026-12-05: Little Grove's
+// PLAYROUTE code replaces the Best Day Ever Kids affiliate line while the code is valid (same
+// promo as the Little Grove listings, WELLNESSLIVING_STUDIOS.little_grove.promo); after
+// `until` it falls back to the affiliate line on its own, so an expired code never goes out.
+const DIGEST_LITTLE_GROVE = {
+  code: "PLAYROUTE",
+  until: "2026-12-31",
+  url: "https://www.hisawyer.com/little-grove-1/schedules/widget_calendar?schedule_id=drop-ins"
+};
+const DIGEST_BDEK_URL = "https://bestdayeverkids.com?sca_ref=11971740.LIQBY7i7kE";
+function digestLittleGroveActive(now = new Date()) {
+  const today = now.toLocaleDateString("en-CA", { timeZone: "America/Denver" });
+  return today <= DIGEST_LITTLE_GROVE.until;
+}
+function digestOfferHtml(now = new Date()) {
+  if (digestLittleGroveActive(now)) {
+    return `<span style="font-size:13px;">🌟 Use code <b style="color:#A8623A;">${DIGEST_LITTLE_GROVE.code}</b> for 10% off a visit to <a href="${DIGEST_LITTLE_GROVE.url}" style="color:#A8623A;font-weight:700;text-decoration:none;" target="_blank" rel="noopener noreferrer">Little Grove Erie</a>, a new play space <span style="color:#a89478;">(through Dec 31)</span></span>`;
+  }
+  return `<span style="font-size:13px;">👕 We love <a href="${DIGEST_BDEK_URL}" style="color:#A8623A;font-weight:700;text-decoration:none;" target="_blank" rel="noopener noreferrer sponsored">Best Day Ever Kids'</a> clothes for adventure-ready kids <span style="color:#a89478;">(affiliate link)</span></span>`;
+}
+function digestOfferText(now = new Date()) {
+  if (digestLittleGroveActive(now)) {
+    return `Use code ${DIGEST_LITTLE_GROVE.code} for 10% off a visit to Little Grove Erie, a new play space (through Dec 31): ${DIGEST_LITTLE_GROVE.url}`;
+  }
+  return `We love Best Day Ever Kids' clothes for adventure-ready kids (affiliate link): ${DIGEST_BDEK_URL}`;
+}
+
 // Ko-fi footer -- same words as the app's footer callout (public/index.html,
 // #coffeeCalloutText) so the ask reads the same in both places.
 // Same link as the app.
@@ -4899,7 +4926,7 @@ function buildDigestHtml(byDay, spotlight, eventsDiscovered, unsubscribeUrl, pic
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:0 24px 18px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1E7D2;border-radius:12px;"><tr>
         <td align="center" style="padding:14px 16px;font-family:-apple-system,sans-serif;font-size:12.5px;color:#6B7268;">
-          <span style="font-size:13px;">\uD83D\uDC55 We love <a href="https://bestdayeverkids.com?sca_ref=11971740.LIQBY7i7kE" style="color:#A8623A;font-weight:700;text-decoration:none;" target="_blank" rel="noopener noreferrer sponsored">Best Day Ever Kids'</a> clothes for adventure-ready kids <span style="color:#a89478;">(affiliate link)</span></span>
+          ${digestOfferHtml()}
         </td>
       </tr></table>
     </td></tr></table>
@@ -4940,7 +4967,7 @@ function buildDigestText(byDay, spotlight, eventsDiscovered, picks = [], opts = 
   }
   lines.push(`${eventsDiscovered.toLocaleString()} events discovered through Playroute so far`);
   lines.push("");
-  lines.push(`We love Best Day Ever Kids' clothes for adventure-ready kids (affiliate link): https://bestdayeverkids.com?sca_ref=11971740.LIQBY7i7kE`);
+  lines.push(digestOfferText());
   lines.push("");
   lines.push(`${DIGEST_KOFI_TEXT} ☕ Wife's coffee fund: ${DIGEST_KOFI_URL}`);
   lines.push("");
