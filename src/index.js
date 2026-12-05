@@ -2169,7 +2169,13 @@ const WELLNESSLIVING_STUDIOS = {
     city: "Lafayette",
     familyOnly: false, // everything they run is family programming
     linkFallback: "https://raisingparentsco.com/calendar",
-    pageWeeks: 5 // the widget shows one week at a time; page through ~a month
+    pageWeeks: 5, // the widget shows one week at a time; page through ~a month
+    // 2026-12-05: five December weeks (~50 sessions) overflowed the default 4096-token reply, so
+    // Claude's extraction failed and the slow per-week Cloudflare AI fallback read 0 sessions (the
+    // admin Run then showed "Failed to fetch" past Cloudflare's 100 s limit). More room, and short
+    // descriptions so the reply stays well under it and finishes fast.
+    maxTokens: 8000,
+    extractHint: "Keep each description under 80 characters."
   },
   // Little Grove (Erie play space, opened 2026-11): only its Sawyer
   // (hisawyer.com) drop-in calendar, not the website text (owner's call --
