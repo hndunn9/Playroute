@@ -4791,13 +4791,13 @@ function digestLittleGroveActive(now = new Date()) {
 }
 function digestOfferHtml(now = new Date()) {
   if (digestLittleGroveActive(now)) {
-    return `<span style="font-size:13px;">🌟 Erie families: use code <b style="color:#A8623A;">${DIGEST_LITTLE_GROVE.code}</b> for 10% off a visit to <a href="${DIGEST_LITTLE_GROVE.url}" style="color:#A8623A;font-weight:700;text-decoration:none;" target="_blank" rel="noopener noreferrer">Little Grove</a>, Erie's new play space <span style="color:#a89478;">(through Dec 31)</span></span>`;
+    return `<span style="font-size:13px;">🌟 Use code <b style="color:#A8623A;">${DIGEST_LITTLE_GROVE.code}</b> for 10% off a visit to <a href="${DIGEST_LITTLE_GROVE.url}" style="color:#A8623A;font-weight:700;text-decoration:none;" target="_blank" rel="noopener noreferrer">Little Grove Erie</a>, a new play space <span style="color:#a89478;">(through Dec 31)</span></span>`;
   }
   return `<span style="font-size:13px;">👕 We love <a href="${DIGEST_BDEK_URL}" style="color:#A8623A;font-weight:700;text-decoration:none;" target="_blank" rel="noopener noreferrer sponsored">Best Day Ever Kids'</a> clothes for adventure-ready kids <span style="color:#a89478;">(affiliate link)</span></span>`;
 }
 function digestOfferText(now = new Date()) {
   if (digestLittleGroveActive(now)) {
-    return `Erie families: use code ${DIGEST_LITTLE_GROVE.code} for 10% off a visit to Little Grove, Erie's new play space (through Dec 31): ${DIGEST_LITTLE_GROVE.url}`;
+    return `Use code ${DIGEST_LITTLE_GROVE.code} for 10% off a visit to Little Grove Erie, a new play space (through Dec 31): ${DIGEST_LITTLE_GROVE.url}`;
   }
   return `We love Best Day Ever Kids' clothes for adventure-ready kids (affiliate link): ${DIGEST_BDEK_URL}`;
 }
