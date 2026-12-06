@@ -15,6 +15,7 @@ import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } fr
 import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
 import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
 import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplDayListUrl, dplDays, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES, DENVER_METRO_PUBLIC, denverMetroVisible, gateDenverMetro } from "./denver-sources.js";
+import { FIT4MOM_URL, parseFit4momBlocks, mapFit4momEvent } from "./fit4mom.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
 import { renderCardPng } from "./og-render.js";
@@ -1449,6 +1450,34 @@ async function fetchDowntownLongmont() {
   return out;
 }
 SOURCE_RUNNERS.downtown_longmont = async () => fetchDowntownLongmont();
+
+// --- FIT4MOM North Metro Denver (nmdenver.fit4mom.com/events), monthly ---
+// Each event links to its Glofox booking page; the link's epoch gives the date
+// (src/fit4mom.js). Only kids'/stroller events are kept. Written without a
+// raw copy of the page (the shell can't reach it), so a run that finds links
+// but can't read titles throws with what the page said.
+async function fetchFit4momNmd() {
+  const today = toMountainDateStr(new Date());
+  const res = await fetch(FIT4MOM_URL, { headers: { "User-Agent": "PlayrouteBot/1.0 (+https://playroute.co)", "Accept": "text/html" }, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`FIT4MOM events page returned ${res.status}`);
+  const html = await responseText(res);
+  const sample = stripTags(html).replace(/\s+/g, " ").slice(0, 900);
+  const blocks = parseFit4momBlocks(html);
+  if (blocks.length === 0) throw zeroFoundError("FIT4MOM North Metro Denver (no Glofox booking links)", sample);
+  const out = [];
+  const drops = {};
+  for (const b of blocks) {
+    const row = mapFit4momEvent(b, today);
+    if (row.drop) { drops[row.drop] = (drops[row.drop] || 0) + 1; continue; }
+    out.push(row);
+  }
+  console.log(`fit4mom_nmd: ${blocks.length} links, kept ${out.length}, dropped ${JSON.stringify(drops)}`);
+  if (out.length === 0 && (drops.structure || 0) + (drops.location || 0) + (drops.time || 0) >= blocks.length / 2) {
+    throw zeroFoundError(`FIT4MOM North Metro Denver (${blocks.length} links, drops ${JSON.stringify(drops)})`, sample);
+  }
+  return out;
+}
+SOURCE_RUNNERS.fit4mom_nmd = async () => fetchFit4momNmd();
 
 // --- Ned to Go (Nederland community calendar, WordPress + WP Event Manager)
 // Confirmed 2026-10-17: /wp-json/wp/v2/event_listing lists events (title,
