@@ -135,6 +135,13 @@ keep reads proportional to traffic:
     title word (bars and adult nights dropped, Longmont Museum/Library skipped as covered by their own runners) get their
     event page read once per title, two at a time (the site rate-limits bursts). Kept only when the Details text or title
     names kids/families/all ages/an age range and nothing says 21+ or 16+. In `QUIET_OK_SOURCES`.
+  - FIT4MOM North Metro Denver (`fit4mom_nmd`, id 57, added 2026-12-05, `src/fit4mom.js`, **monthly**): the events page
+    (SpaceCraft site) links every event to its Glofox booking page; the link's `book_from` epoch is local midnight of the
+    event's day, so the date comes from it. Keeps kids/stroller/playgroup/walk titles, drops moms' nights, volunteer days,
+    adult workouts and challenges. "Playgroup: X" becomes "X Playgroup" (matches hand-entered rows). A playgroup with no clock time
+    ("follows Strides 360") starts 10:30. **Written without a raw copy of the page** (shell can't reach it; parser guesses
+    heading + text + link): confirm on the first admin Run; an unreadable page throws with its text. Weekly classes (Stroller Strides
+    Mon/Fri, Strides 360 Wed) are hand-entered rows, not scraped. In `QUIET_OK_SOURCES`.
   - A Montessori Nest (Squarespace) was checked 2026-11-23 and not automated: no events collection, program dates sit in
     prose with no year, and robots.txt blocks `?format=json`.
   - Parsers throw `zeroFoundError` (with page text) when they parse nothing. `runSources` also marks any auto
