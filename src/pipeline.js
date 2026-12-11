@@ -597,12 +597,45 @@ function decodeEntities(str) {
     .replace(/&([a-z]+);/gi, (m, n) => named[n.toLowerCase()] ?? m);
 }
 
+// Owner, 2026-12-11: titles only in Spanish can't be judged in review, so scrapers
+// shouldn't queue them. Bilingual titles ("Kids Game / Los niños juegan", "Bilingual
+// Storytime en español/English") stay: the English half is readable. A title counts
+// as Spanish-only when it has Spanish function/program words and no English word
+// from the list below. Words that are also English ("me", "no", "sin", "para" is not) are left out.
+const SPANISH_WORDS = new Set(("el la los las un una unos unas de del al en y con para por que es son su sus nuestro nuestra hora horas " +
+  "cuento cuentos cuentacuentos taller talleres clase clases niño niños niña niñas bebé bebés bebes familia familias juego juegos juegan jugar " +
+  "abierto abierta biblioteca otoño invierno primavera verano español sensorial bienestar diseña arte manualidades música musica lectura " +
+  "gratis gratuito gratuita miércoles jueves martes lunes viernes sábado domingo padres mamás mamas papás celebremos año nuevo mediodía " +
+  "quédense creativos creativas fiesta aprende aprender ven únete acompáñanos").split(" "));
+const ENGLISH_WORDS = new Set(("the and with for at of to in on an kids kid story storytime time class classes family families baby babies toddler toddlers " +
+  "club group play playtime open party craft crafts art music day night free drop-in bilingual english spanish game games reading read school summer winter " +
+  "fall spring holiday celebration celebrate library program event workshop session fun learn join come bounce rhyme rhymes").split(" "));
+function languageCounts(text) {
+  let es = 0, en = 0;
+  for (const w of String(text || "").toLowerCase().match(/[a-záéíóúñü]+/g) || []) {
+    if (SPANISH_WORDS.has(w)) es++;
+    else if (ENGLISH_WORDS.has(w)) en++;
+  }
+  return { es, en };
+}
+function isSpanishOnlyTitle(title) {
+  const { es, en } = languageCounts(title);
+  if (en > 0) return false;
+  return es >= 2 || (es >= 1 && /[ñ¿¡]/.test(title));
+}
+// A longer description needs a clear majority of Spanish words before it counts.
+function isSpanishOnlyText(text) {
+  const { es, en } = languageCounts(text);
+  return es >= 6 && en * 4 < es;
+}
+
 // Returns a short reason string if the candidate should be dropped, else null.
 function contentFilter(ev) {
   const title = String(ev.title || "");
   if (PLACEHOLDER_TITLE_RE.test(title)) return "placeholder-title";
   if (looksCancelled(title, ev.note)) return "cancelled";
   if (title.length > MAX_TITLE_LENGTH || GARBLED_TITLE_RE.test(title)) return "garbled-title";
+  if (isSpanishOnlyTitle(title) || (ev.note && languageCounts(title).en === 0 && isSpanishOnlyText(ev.note))) return "spanish-only";
   // Next year's template copied onto this year's date ("Yoga en español 2027"
   // on an Oct 2026 event, "2027 Crafternoon: ?").
   const years = title.match(/\b20\d{2}\b/g);

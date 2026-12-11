@@ -215,6 +215,10 @@ keep reads proportional to traffic:
   Sunday/summer school); `off-site program` joins `NOT_PUBLIC_KIDS_RE`; test classes and "delete immediately" are
   placeholders; happy hour, CPR, author talk, labor-and-birth go to `ADULT_TOPIC_RE`. Bingo, symphony and
   plain "screening" were left out on purpose: live festival/concert/movie events use them.
+  Spanish-only (owner, 2026-12-11: can't judge them in review): `contentFilter` drops a title that has Spanish words
+  (`SPANISH_WORDS`) and no English word (`ENGLISH_WORDS`), needing 2+ Spanish words or 1 plus ñ/¿/¡; also a title with no
+  English word whose description is mostly Spanish. Bilingual titles ("Kids Game / Los niños juegan") stay. If a real
+  English title is dropped, add one of its words to `ENGLISH_WORDS`; to catch a missed Spanish one, add to `SPANISH_WORDS`.
   Also dropped (Oct 2026, from rejection history): placeholders ("?", "???", "test event"), titles naming a
   later year than the event's date ("Yoga en español 2027"), and not-public/not-kids programs
   (`NOT_PUBLIC_KIDS_RE`: outreach, school/class visits, kinder class, prenatal). Anythink needs a
