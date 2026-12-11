@@ -1,0 +1,21 @@
+// npm test   (node --test tests/*.test.js)
+import test from "node:test";
+import assert from "node:assert/strict";
+import { verifiableLinkedEvent } from "../src/pipeline.js";
+
+const weekly = { recurrence: "weekly", day_of_week: "Monday", title: "Stroller Strides" };
+const dated = { recurrence: "dated", event_date: "2026-12-21", title: "Gingerbread House Sticker Activity Playgroup" };
+
+test("fit4mom_nmd weekly classes are hand-entered, so never judged against the dated feed", () => {
+  assert.equal(verifiableLinkedEvent("fit4mom_nmd", weekly, "2027-01-25"), false);
+});
+
+test("fit4mom_nmd dated events are still verified, up to the feed horizon", () => {
+  assert.equal(verifiableLinkedEvent("fit4mom_nmd", dated, "2027-01-25"), true);
+  assert.equal(verifiableLinkedEvent("fit4mom_nmd", { ...dated, event_date: "2027-03-01" }, "2027-01-25"), false);
+});
+
+test("other sources keep verifying weekly rows", () => {
+  assert.equal(verifiableLinkedEvent("westminster_library", weekly, "2027-01-25"), true);
+  assert.equal(verifiableLinkedEvent("westminster_library", dated, null), true);
+});

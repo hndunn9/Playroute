@@ -697,6 +697,18 @@ const SOURCE_RUNNERS = {};
 // last_found on scrape_sources for each source it touches.
 const QUIET_OK_SOURCES = new Set(["nedtogo", "downtown_longmont", "fit4mom_nmd"]);
 
+// Sources whose runner only emits dated events. Their weekly classes are
+// hand-entered rows linked to the same source_id, so a feed that never lists
+// them can't say they were cancelled. FIT4MOM NMD's Stroller Strides / Strides
+// 360 rows were flagged "Possibly cancelled" after every monthly run (Dec 2026),
+// and a dated "...Stroller Strides + Playgroup" listing could falsely match a weekly row.
+const DATED_ONLY_VERIFY_SOURCES = new Set(["fit4mom_nmd"]);
+// True when source verification should judge this linked live event against the feed.
+function verifiableLinkedEvent(sourceKey, ev, horizon) {
+  if (DATED_ONLY_VERIFY_SOURCES.has(sourceKey) && ev.recurrence !== "dated") return false;
+  return ev.recurrence !== "dated" || !horizon || ev.event_date <= horizon;
+}
+
 async function runSources(env, { cadence = null, sourceKey = null } = {}) {
   // sourceKey: run exactly one source -- used by the per-source fan-out
   // (runSourcesFannedOut in index.js), where each source gets its own
@@ -758,4 +770,4 @@ async function runSources(env, { cadence = null, sourceKey = null } = {}) {
   return summary;
 }
 
-export { REJECT_REASONS, looseTitleMatch, looksCancelled, stripDateSuffix, sameSlotTitle, sameSlotDuplicate, recurringCoversDate, coveredByRecurring, preloadIngestIndex, checkDuplicateRiskIndexed, titleKey, contentFilter, decodeEntities, loadReviewContext, applyReviewHistory, validateCandidate, buildStableDedupKey, checkDuplicateRisk, ingestCandidate, runSources, SOURCE_RUNNERS, VALID_CATEGORIES, VALID_COSTS };
+export { verifiableLinkedEvent, REJECT_REASONS, looseTitleMatch, looksCancelled, stripDateSuffix, sameSlotTitle, sameSlotDuplicate, recurringCoversDate, coveredByRecurring, preloadIngestIndex, checkDuplicateRiskIndexed, titleKey, contentFilter, decodeEntities, loadReviewContext, applyReviewHistory, validateCandidate, buildStableDedupKey, checkDuplicateRisk, ingestCandidate, runSources, SOURCE_RUNNERS, VALID_CATEGORIES, VALID_COSTS };
