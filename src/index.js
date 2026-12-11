@@ -1,4 +1,4 @@
-import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SOURCE_RUNNERS, REJECT_REASONS, titleKey, looksCancelled, stripDateSuffix } from "./pipeline.js";
+import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SOURCE_RUNNERS, REJECT_REASONS, titleKey, looksCancelled, stripDateSuffix, verifiableLinkedEvent } from "./pipeline.js";
 // Re-exported (not just defined in its own file) because wrangler.jsonc's
 // workflows binding points at class_name "EventDiscoveryWorkflow", and
 // Cloudflare resolves that against whatever this file (the `main` entry
@@ -909,18 +909,35 @@ function libraryMarketCards(text) {
 
 // Returns { blocks, sample }. sample = start of the first page's text, used
 // in the "found 0" error so a broken parser can be fixed from real markup.
-async function fetchLibraryMarketBlocks(listUrl, { maxPages = 4 } = {}) {
+// compass.broomfield.org started returning 403 to Worker fetches (Dec 2026), so
+// when `env` is passed, pages go through fetchTextWithFallback (Browser Run on a
+// block status). Browser Run is spaced ~11 s per call, so pages read that way
+// are capped at LM_MAX_PAGES_VIA_BROWSER to stay inside the admin Run's 100 s.
+const LM_MAX_PAGES_VIA_BROWSER = 4;
+async function fetchLibraryMarketBlocks(listUrl, { maxPages = 4, env = null } = {}) {
   const blocks = [];
   const seen = new Map();
   let sample = null;
+  let viaBrowser = false;
   for (let page = 0; page < maxPages; page++) {
+    if (viaBrowser && page >= LM_MAX_PAGES_VIA_BROWSER) break;
     const url = page === 0 ? listUrl : `${listUrl}${listUrl.includes("?") ? "&" : "?"}page=${page}`;
-    const res = await fetch(url, { headers: { "User-Agent": "PlayrouteBot/1.0 (+https://playroute.co)" } });
-    if (!res.ok) {
-      if (page === 0) throw new Error(`${listUrl} fetch failed: ${res.status}`);
+    let html;
+    try {
+      if (env) {
+        const got = await fetchTextWithFallback(env, url, {}, "Library Market calendar");
+        html = got.text;
+        if (got.viaBrowser) viaBrowser = true;
+      } else {
+        const res = await fetch(url, { headers: { "User-Agent": "PlayrouteBot/1.0" } });
+        if (!res.ok) throw new Error(`returned ${res.status}`);
+        html = await res.text();
+      }
+    } catch (e) {
+      if (page === 0) throw new Error(`${listUrl} fetch failed: ${e.message}`);
       break;
     }
-    const text = libraryMarketMarkedText(await res.text());
+    const text = libraryMarketMarkedText(html);
     if (page === 0) sample = text.replace(LM_LINK_RE, " ").slice(0, 1500);
     let added = 0;
     for (const card of libraryMarketCards(text)) {
@@ -4351,8 +4368,8 @@ function ageFromBroomfieldGroups(groupText) {
 
 const BROOMFIELD_LIST_URL = "https://compass.broomfield.org/events/list";
 
-async function fetchAndScanBroomfieldLibrary() {
-  const { blocks, sample } = await fetchLibraryMarketBlocks(BROOMFIELD_LIST_URL, { maxPages: 6 });
+async function fetchAndScanBroomfieldLibrary(env) {
+  const { blocks, sample } = await fetchLibraryMarketBlocks(BROOMFIELD_LIST_URL, { maxPages: 6, env });
   if (blocks.length === 0) throw zeroFoundError("Broomfield library", sample);
   const today = toMountainDateStr(new Date());
   const needsReview = [];
@@ -4383,7 +4400,7 @@ async function fetchAndScanBroomfieldLibrary() {
   }
   return needsReview;
 }
-SOURCE_RUNNERS.broomfield_library = async () => fetchAndScanBroomfieldLibrary();
+SOURCE_RUNNERS.broomfield_library = async (env) => fetchAndScanBroomfieldLibrary(env);
 
 async function handleEvents(env, url) {
   const city = url.searchParams.get("city");
@@ -5159,7 +5176,7 @@ async function runSourceVerification(env, cadence = null, sourceKey = null) {
     // after the feed's furthest date isn't "missing", it's out of range
     // (Boulder's export covers ~5 weeks; live rows run further out).
     const horizon = freshCandidates.map((c) => c.event_date).filter(Boolean).sort().pop() || null;
-    const toCheck = linkedEvents.filter((e) => e.recurrence !== "dated" || !horizon || e.event_date <= horizon);
+    const toCheck = linkedEvents.filter((e) => verifiableLinkedEvent(source.source_key, e, horizon));
     // Safety brake: if a big share of linked events would be flagged at once,
     // the source almost certainly changed format (titles/times), not that
     // half its programs were cancelled. Report it instead of flooding the queue.

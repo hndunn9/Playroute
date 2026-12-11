@@ -141,7 +141,9 @@ keep reads proportional to traffic:
     adult workouts and challenges. "Playgroup: X" becomes "X Playgroup" (matches hand-entered rows). A playgroup with no clock time
     ("follows Strides 360") starts 10:30. **Written without a raw copy of the page** (shell can't reach it; parser guesses
     heading + text + link): confirm on the first admin Run; an unreadable page throws with its text. Weekly classes (Stroller Strides
-    Mon/Fri, Strides 360 Wed) are hand-entered rows, not scraped. In `QUIET_OK_SOURCES`.
+    Mon/Fri, Strides 360 Wed) are hand-entered rows, not scraped. In `QUIET_OK_SOURCES`. Source verification skips
+    non-dated linked rows for it (`DATED_ONLY_VERIFY_SOURCES` in `pipeline.js`); before 2026-12-11 every monthly run
+    queued "Possibly cancelled" flags for those weekly rows because the feed never lists them.
   - A Montessori Nest (Squarespace) was checked 2026-11-23 and not automated: no events collection, program dates sit in
     prose with no year, and robots.txt blocks `?format=json`.
   - Parsers throw `zeroFoundError` (with page text) when they parse nothing. `runSources` also marks any auto
@@ -175,6 +177,9 @@ keep reads proportional to traffic:
   (`wlExtractWithCloudflareAI`, `env.AI` binding, else Browser Run `/json`), one week section per
   call; one call over all weeks returned a single session with no time. The reason is logged
   and included in any error. If no clock times render, the error quotes what the browser saw.
+- **Broomfield library** (`compass.broomfield.org`, Library Market) started returning 403 to Worker fetches (seen 2026-11-29).
+  `fetchLibraryMarketBlocks({ env })` now uses `fetchTextWithFallback`, and reads at most `LM_MAX_PAGES_VIA_BROWSER` (4) pages
+  through Browser Run. Westminster and Lyons still use plain `fetch`; pass `env` if they get blocked too.
 - **Blocked feeds** (Nov 2026): Boulder Communico started returning 451 and the JCPL BiblioCommons gateway 403 to
   Worker fetches. Both now go through `fetchTextWithFallback(env, url, headers, label)`: browser-like headers first,
   then Browser Run `/content` on 401/403/429/451 (JSON is unwrapped from Chrome's `<pre>`). Through Browser Run JCPL
