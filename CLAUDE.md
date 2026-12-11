@@ -180,6 +180,10 @@ keep reads proportional to traffic:
 - **Broomfield library** (`compass.broomfield.org`, Library Market) started returning 403 to Worker fetches (seen 2026-11-29).
   `fetchLibraryMarketBlocks({ env })` now uses `fetchTextWithFallback`, and reads at most `LM_MAX_PAGES_VIA_BROWSER` (4) pages
   through Browser Run. Westminster and Lyons still use plain `fetch`; pass `env` if they get blocked too.
+  The first run after that fix still showed "Failed to fetch" (the admin Run's 100 s limit, nothing logged): each browser
+  page costs the 11 s gap plus a full page load. Now pages load to `domcontentloaded` only, pages after the first skip the
+  blocked plain fetch, and no new browser page starts after `LM_BROWSER_BUDGET_MS` (55 s), so a slow run returns what it has.
+  If it still fails with an error message, Browser Run itself is probably being blocked by the site.
 - **Blocked feeds** (Nov 2026): Boulder Communico started returning 451 and the JCPL BiblioCommons gateway 403 to
   Worker fetches. Both now go through `fetchTextWithFallback(env, url, headers, label)`: browser-like headers first,
   then Browser Run `/content` on 401/403/429/451 (JSON is unwrapped from Chrome's `<pre>`). Through Browser Run JCPL
