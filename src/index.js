@@ -1,3 +1,4 @@
+import { parseEriekidsClub } from "./erie-kids-club.js";
 import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SOURCE_RUNNERS, REJECT_REASONS, titleKey, looksCancelled, stripDateSuffix, verifiableLinkedEvent } from "./pipeline.js";
 // Re-exported (not just defined in its own file) because wrangler.jsonc's
 // workflows binding points at class_name "EventDiscoveryWorkflow", and
@@ -681,6 +682,21 @@ async function fetchAndNormalizeWowCalendar() {
 }
 
 SOURCE_RUNNERS.wow_museum = async () => fetchAndNormalizeWowCalendar();
+
+// Erie Kid's Club special events (Dec 2026, src/erie-kids-club.js): one page, no per-event links.
+// Weekly, next 60 days only (owner). Zero events throws with the page text so a redesign is visible.
+const EKC_URL = "https://www.eriekidsclub.com/special-events";
+const EKC_HORIZON_DAYS = 60;
+SOURCE_RUNNERS.erie_kids_club = async (env) => {
+  const { text } = await fetchTextWithFallback(env, EKC_URL, {}, "Erie Kid's Club");
+  const events = parseEriekidsClub(text, { today: toMountainDateStr(new Date()), horizonDays: EKC_HORIZON_DAYS, url: EKC_URL });
+  if (events.length === 0) {
+    // Between seasons the page may list nothing in range; only a page that no longer looks like the events page is an error.
+    const plain = stripHtmlToText(text);
+    if (!/special events/i.test(plain) || !/register/i.test(plain)) throw zeroFoundError("Erie Kid's Club", plain.slice(0, 900));
+  }
+  return events;
+};
 
 // --- Westminster Public Library scraper (pending-review only) ---
 // Source: https://westminsterco.librarycalendar.com

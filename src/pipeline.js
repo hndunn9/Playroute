@@ -738,7 +738,7 @@ const SOURCE_RUNNERS = {};
 // does). Every result funnels through ingestCandidate; nothing here ever
 // writes to `events` directly. Stamps last_run_at/last_status/last_error/
 // last_found on scrape_sources for each source it touches.
-const QUIET_OK_SOURCES = new Set(["nedtogo", "downtown_longmont", "fit4mom_nmd"]);
+const QUIET_OK_SOURCES = new Set(["nedtogo", "downtown_longmont", "fit4mom_nmd", "erie_kids_club"]);
 
 // Sources whose runner only emits dated events. Their weekly classes are
 // hand-entered rows linked to the same source_id, so a feed that never lists
