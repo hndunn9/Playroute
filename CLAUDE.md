@@ -164,6 +164,9 @@ keep reads proportional to traffic:
   Slow Browser Run sources can set `gotoWait`/`gotoTimeoutMs`/`settleMs`/`extractTimeoutMs`/`deadlineMs`: the admin Run goes
   through Cloudflare's 100 s request limit, and past it the browser shows "Failed to fetch" with nothing logged.
   `/internal/run-source` skips verification when the run errored.
+  A non-pager page that renders with no clock times gets ONE re-render with a doubled `settleMs` (if under 40 s into the
+  run). Sawyer's widget HTML is only the page head until its JS loads; Little Grove failed "No session times rendered"
+  on 2026-12-11 after working Dec 6. If it still fails after the retry, Sawyer may be blocking headless browsers.
   A run that drops every event throws with the drop reasons, so it never reports "ok, 0 found".
   Flow: `/scrape` finds the widget iframe, `/markdown` renders it (networkidle0 + 5 s wait;
   studios with `pageWeeks` instead inject `wlWeekPagerScript` to click through that many weeks

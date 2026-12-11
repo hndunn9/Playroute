@@ -2665,7 +2665,25 @@ async function scrapeWellnessLivingStudio(env, key, stage = {}) {
     markdownBody.waitForTimeout = cfg.settleMs || 5000;
   }
   step("rendering the page in Browser Run");
-  const markdown = String(await browserRun(env, "markdown", markdownBody) || "");
+  const renderStartedAt = Date.now();
+  let markdown = String(await browserRun(env, "markdown", markdownBody) || "");
+  // Client-rendered widgets (Sawyer: the server HTML is only the page head) sometimes
+  // finish "network idle" before the sessions arrive. Little Grove did on 2026-12-11
+  // after reading fine on Dec 6, so give a non-pager page one more render with a
+  // doubled settle time, if the run still has room before its deadline.
+  if (!WL_TIME_RE.test(markdown) && !markdownBody.addScriptTag && Date.now() - renderStartedAt < 40000) {
+    step("re-rendering with a longer wait");
+    try {
+      const retry = String(await browserRun(env, "markdown", {
+        ...markdownBody,
+        gotoOptions: { waitUntil: cfg.gotoWait || "networkidle0", timeout: 20000 },
+        waitForTimeout: (cfg.settleMs || 5000) * 2
+      }) || "");
+      if (retry.trim()) markdown = retry;
+    } catch (e) {
+      console.log(`${key}: longer-wait re-render failed: ${e.message}`);
+    }
+  }
   step("extracting sessions");
   const pagerNote = (markdown.match(/PAGER:[^\n]*/) || [""])[0];
   // No clock times anywhere means the sessions never rendered (widget blocked
