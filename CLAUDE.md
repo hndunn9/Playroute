@@ -197,7 +197,11 @@ keep reads proportional to traffic:
   family/all ages), and adult topics without a kid signal. Titles are HTML-entity-decoded.
   Nov 2026 (golden set): `ADULT_PROGRAM_RE` drops civic meetings/commissions, open or office hours, adult hobby groups
   (embroidery, crochet, D&D, MTG, birding…), services (helpline, childhood screening), `Closing…`/`Hold for…` notices,
-  and garbled titles (>140 chars or card text like `Description:`). Kid/family words still win. Bingo, symphony and
+  and garbled titles (>140 chars or card text like `Description:`). Kid/family words still win.
+  Dec 2026 (from rejected review items): `ORG_BOOKING_RE` drops group/business names used as titles (LLC, memorial
+  service, symphony orchestra, community players, reunion, a title ending in "School"/"Academy" except after/home/
+  Sunday/summer school); `off-site program` joins `NOT_PUBLIC_KIDS_RE`; test classes and "delete immediately" are
+  placeholders; happy hour, CPR, author talk, labor-and-birth go to `ADULT_TOPIC_RE`. Bingo, symphony and
   plain "screening" were left out on purpose: live festival/concert/movie events use them.
   Also dropped (Oct 2026, from rejection history): placeholders ("?", "???", "test event"), titles naming a
   later year than the event's date ("Yoga en español 2027"), and not-public/not-kids programs

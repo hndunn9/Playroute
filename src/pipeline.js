@@ -523,10 +523,11 @@ function applyReviewHistory(ctx, ev) {
 const KID_SIGNAL_RE = /\b(kids?|child|children|famil(y|ies)|toddlers?|bab(y|ies)|preschool(ers)?|story ?time|storytime|tots?|little ones?|caregivers?|parents?|all ages)\b/i;
 const FAMILY_SIGNAL_RE = /\b(famil(y|ies)|all ages|caregivers?|parents? (and|&) (kids?|child))\b/i;
 const TEEN_TITLE_RE = /\b(teens?|tweens?|grades? (6|7|8|9|1[0-2])|middle school|high school)\b/i;
-const PLACEHOLDER_TITLE_RE = /\b(draft|tbd|tba|test event)\b|(^|[\s:])\?+\s*$|^[^A-Za-z0-9]*$/i;
+const PLACEHOLDER_TITLE_RE = /\b(draft|tbd|tba|test event|test class|delete immediately)\b|(^|[\s:])\?+\s*$|^[^A-Za-z0-9]*$/i;
 // Not open to the public, or not for kids even with a kid word in the title
 // (school outreach visits, class visits, prenatal programs for parents).
-const NOT_PUBLIC_KIDS_RE = /\b(outreach|school visit|class visit|kinder class|prenatal)\b/i;
+// "Off-site Program: X Visits Mesa Preschool" (Boulder) = staff visiting a school, rejected 5x in Nov-Dec 2026.
+const NOT_PUBLIC_KIDS_RE = /\b(outreach|school visit|class visit|kinder class|prenatal|off-?site program)\b/i;
 // 2026-11-21: library staff mark cancellations in the title in more ways than
 // a leading "Canceled:" ("Closed cancelled Storytime at Meadows"), so match
 // the word anywhere, plus a leading "Closed".
@@ -567,7 +568,15 @@ function sameSlotTitle(a, b) {
   return short.length >= 6 && (` ${long} `).includes(` ${short} `);
 }
 const REGISTRATION_SERIES_RE = /\bbuddies\b.*\bregister\b|[-–—:]\s*register\s*$/i;
-const ADULT_TOPIC_RE = /\b(tech tuesday|orientation|book group|board meeting|genealogy|virtual training|book club|brew(ing|ery)|pints?|wine|beer|cocktails?|an evening with|lecture|ballots?|voters?|elections?|seed swap|tea of the month|grow your business|small business|resumes?|job search|medicare|retirement|estate planning|taxes)\b/i;
+const ADULT_TOPIC_RE = /\b(tech tuesday|orientation|book group|board meeting|genealogy|virtual training|book club|brew(ing|ery)|pints?|wine|beer|cocktails?|an evening with|lecture|ballots?|voters?|elections?|seed swap|tea of the month|grow your business|small business|resumes?|job search|medicare|retirement|estate planning|taxes|happy hour|cpr|author talk|labor and birth|childbirth)\b/i;
+// Added 2026-12 from rejected review items: a group or business name used as the
+// event title is a room booking or a performance, not a kids' program (Broomfield:
+// "JB Music LLC", "Robert Smith Memorial Service", "Broomfield Symphony Orchestra",
+// "Prospect Ridge Academy - Band Event"; Anythink Nature Library: "Clayton Partnership
+// School", "The Logan School", "Primrose Reunion"). Same rule as above: a kid/family
+// word in the title wins. A title ending in "after school"/"home school" etc. is a
+// real program, so those are excluded.
+const ORG_BOOKING_RE = /\b(llc|memorial service|celebration of life|symphony orchestra|community players|reunion)\b|(?<!\b(?:after|home|sunday|summer) )\b(school|academy)\s*$|\bacademy\b.*\b(band|concert|recital) event\b/i;
 
 // Added 2026-11 from the golden set (evals/golden/pipeline-golden.json):
 // civic meetings, open/office hours, adult hobby groups and services that
@@ -605,6 +614,7 @@ function contentFilter(ev) {
   if (!familySignal && TEEN_TITLE_RE.test(title)) return "teen-tween-title";
   if (!KID_SIGNAL_RE.test(title) && ADULT_TOPIC_RE.test(title)) return "adult-topic";
   if (!KID_SIGNAL_RE.test(title) && ADULT_PROGRAM_RE.test(title)) return "adult-program";
+  if (!KID_SIGNAL_RE.test(title) && ORG_BOOKING_RE.test(title)) return "org-booking";
   return null;
 }
 
