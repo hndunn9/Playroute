@@ -144,6 +144,13 @@ keep reads proportional to traffic:
     Mon/Fri, Strides 360 Wed) are hand-entered rows, not scraped. In `QUIET_OK_SOURCES`. Source verification skips
     non-dated linked rows for it (`DATED_ONLY_VERIFY_SOURCES` in `pipeline.js`); before 2026-12-11 every monthly run
     queued "Possibly cancelled" flags for those weekly rows because the feed never lists them.
+  - Erie Kid's Club (`erie_kids_club`, id 83, added 2026-12-11, `src/erie-kids-club.js`, **weekly-c**): the special events page is a
+    hand-edited list (title line, "December 21, 22 & 23 • Ages 3–9." line, "Session 1 | 10 am - 12 pm" lines, price line), no per-event
+    links, so every candidate links to the page. Parsed from line breaks in the HTML; "or" dates become one event each, and a
+    camp with a "Stay all day" session becomes one row spanning the day. **Next 60 days only** (`EKC_HORIZON_DAYS`, owner). No year
+    on the page: a month/day more than 60 days past rolls to next year. In `QUIET_OK_SOURCES`; the runner throws only when the page
+    no longer looks like the events page. **Written from a summary of the page, not raw HTML**: confirm on the first admin Run.
+    Weekly Open Play rows are hand-entered. Holiday Mini Camps Dec 21–23 were entered by hand (source_id 83) before the first run.
   - A Montessori Nest (Squarespace) was checked 2026-11-23 and not automated: no events collection, program dates sit in
     prose with no year, and robots.txt blocks `?format=json`.
   - Parsers throw `zeroFoundError` (with page text) when they parse nothing. `runSources` also marks any auto
