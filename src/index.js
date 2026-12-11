@@ -914,18 +914,29 @@ function libraryMarketCards(text) {
 // block status). Browser Run is spaced ~11 s per call, so pages read that way
 // are capped at LM_MAX_PAGES_VIA_BROWSER to stay inside the admin Run's 100 s.
 const LM_MAX_PAGES_VIA_BROWSER = 4;
+// The admin Run dies silently ("Failed to fetch", nothing logged) past Cloudflare's
+// 100 s limit, so once blocked, stop starting new browser pages after this budget
+// (2026-12-11: Broomfield's first run after the 403 fix hit it).
+const LM_BROWSER_BUDGET_MS = 55000;
 async function fetchLibraryMarketBlocks(listUrl, { maxPages = 4, env = null } = {}) {
   const blocks = [];
   const seen = new Map();
   let sample = null;
   let viaBrowser = false;
+  const startedAt = Date.now();
   for (let page = 0; page < maxPages; page++) {
     if (viaBrowser && page >= LM_MAX_PAGES_VIA_BROWSER) break;
+    if (viaBrowser && Date.now() - startedAt > LM_BROWSER_BUDGET_MS) break;
     const url = page === 0 ? listUrl : `${listUrl}${listUrl.includes("?") ? "&" : "?"}page=${page}`;
     let html;
     try {
-      if (env) {
-        const got = await fetchTextWithFallback(env, url, {}, "Library Market calendar");
+      if (env && viaBrowser) {
+        // Already known blocked: skip the plain fetch and read the server-rendered
+        // HTML as soon as it arrives instead of waiting for the full page load.
+        html = String(await browserRun(env, "content", { url, gotoOptions: { waitUntil: "domcontentloaded", timeout: 20000 } }) || "");
+        if (!html.trim()) throw new Error("Browser Run came back empty");
+      } else if (env) {
+        const got = await fetchTextWithFallback(env, url, {}, "Library Market calendar", { gotoOptions: { waitUntil: "domcontentloaded", timeout: 20000 } });
         html = got.text;
         if (got.viaBrowser) viaBrowser = true;
       } else {
@@ -2095,14 +2106,14 @@ const ICLASSPRO_HEADERS = {
 // page text. Chrome wraps JSON in <pre>; XML comes back as the document source.
 const BLOCK_STATUSES = new Set([401, 403, 429, 451]);
 const BROWSERLIKE_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
-async function fetchTextWithFallback(env, url, headers = {}, label = "feed") {
+async function fetchTextWithFallback(env, url, headers = {}, label = "feed", browserOpts = null) {
   const res = await fetch(url, { headers: { "User-Agent": BROWSERLIKE_UA, ...headers }, signal: AbortSignal.timeout(20000) });
   // Not res.text(): that turns any non-UTF-8 byte into U+FFFD (see text-decode.js).
   if (res.ok) return { text: await responseText(res), viaBrowser: false };
   if (!BLOCK_STATUSES.has(res.status)) throw new Error(`${label} returned ${res.status}`);
   let html;
   try {
-    html = String(await browserRun(env, "content", { url }) || "");
+    html = String(await browserRun(env, "content", { url, ...(browserOpts || {}) }) || "");
   } catch (e) {
     throw new Error(`${label} returned ${res.status}; Browser Run fallback failed: ${e.message}`);
   }
