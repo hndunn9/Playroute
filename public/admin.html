@@ -1662,7 +1662,7 @@ async function loadFreshness(){
       const rows = groups[city].sort((a,b)=>rank[a.status]-rank[b.status]).map(s=>`
         <div class="fresh-row"><span class="fresh-dot ${s.status}"></span>
           <span class="fresh-name">${escapeHtml(s.platform)} <span class="fresh-mode">${s.mode==='auto'?'auto':'manual'}</span></span>
-          <span class="fresh-meta">${escapeHtml(s.detail)}${s.mode!=='auto'?` · ${s.upcoming} upcoming`:''}</span></div>`).join('');
+          <span class="fresh-meta">${escapeHtml(s.detail)}${s.mode!=='auto'?` · ${s.upcoming} in next 60d`:''}</span></div>`).join('');
       return `<div class="fresh-group">${escapeHtml(city)}</div>${rows}`;
     }).join('');
     el.innerHTML = `<div style="color:#7A6650;">Events in the next ${d.lookaheadDays} days, by city (dated + recurring):</div><div class="fresh-chips">${chips}</div>${html}`;
@@ -1882,7 +1882,7 @@ function renderRunway(fresh){
       return `<div class="rw"><span class="rw-rank">${i+1}</span>
         <div><div class="rw-name">${escapeHtml(s.platform)}</div>
           <div><span class="rw-status ${s.status}">${s.mode==='auto'?'Auto':'Manual'} · ${escapeHtml(s.detail)}</span>
-          <span class="fine">· ${escapeHtml(s.city)}${s.upcoming?` · ${s.upcoming} upcoming`:''}</span></div></div>
+          <span class="fine">· ${escapeHtml(s.city)}${s.upcoming?` · ${s.upcoming} in next 60d`:''}</span></div></div>
         <div><div class="track"><i class="${short?'short':''}" style="width:${pct}%"></i></div>
           <div class="rw-why">${escapeHtml(s.priority.reason)}. ${runwayText}.</div></div>
         <div><span class="ease ${ease.level}">${ease.level[0].toUpperCase()+ease.level.slice(1)}</span>

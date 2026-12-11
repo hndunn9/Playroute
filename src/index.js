@@ -3247,7 +3247,8 @@ async function getReferralsTrend(env, weeks = 8) {
 //
 // Tunable thresholds, all in one place:
 const COVERAGE_LOOKAHEAD_DAYS = 30; // window used to count "upcoming" events
-const COVERAGE_DEADLINE_DAYS = 14;  // furthest dated event closer than this = "running out soon"
+const FRESHNESS_WINDOW_DAYS = 60;   // per-source "upcoming" on the Pipeline freshness panel (owner, 2026-12-11)
+const COVERAGE_DEADLINE_DAYS = 14; // furthest dated event closer than this = "running out soon"
 const COVERAGE_LOW_THRESHOLD = 8;   // fewer than this many upcoming events in the window = "low"
 const COVERAGE_CRITICAL_THRESHOLD = 3; // fewer than this = "critical"
 
@@ -3261,19 +3262,35 @@ const WEEKDAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday
 // coverage. Deliberately approximate (calendar-exact recurrence, e.g. "1st
 // Friday" cadences, isn't worth modeling here) -- close enough to separate
 // "well covered" from "actually thin," which is all this needs to do.
-function estimateOccurrencesInWindow(dayOfWeek, recurrence, windowDays) {
+// season_start/season_end are MM-DD (wraparound allowed); a row with no season is year-round.
+function inSeasonOn(day, seasonStart, seasonEnd) {
+  if (!seasonStart || !seasonEnd) return true;
+  const md = `${String(day.getUTCMonth() + 1).padStart(2, "0")}-${String(day.getUTCDate()).padStart(2, "0")}`;
+  return seasonStart <= seasonEnd ? md >= seasonStart && md <= seasonEnd : md >= seasonStart || md <= seasonEnd;
+}
+
+// Seasonal rows (Pumpkin Princess, Sep 25-Oct 31) count only for the days of the window that fall in season,
+// so they stop inflating "upcoming" the day their season ends (owner, 2026-12-11).
+function estimateOccurrencesInWindow(dayOfWeek, recurrence, windowDays, seasonStart = null, seasonEnd = null) {
   const rec = (recurrence || "").toLowerCase();
+  const today = new Date();
+  let seasonDays = 0;
+  for (let d = 0; d < windowDays; d++) {
+    const day = new Date(today);
+    day.setUTCDate(day.getUTCDate() + d);
+    if (inSeasonOn(day, seasonStart, seasonEnd)) seasonDays++;
+  }
+  if (seasonDays === 0) return 0;
   if (rec.startsWith("monthly")) return 1; // roughly one occurrence per 30-day window
   if (rec !== "weekly") return dayOfWeek ? 1 : 0; // unrecognized cadence: count conservatively rather than not at all
-  if (dayOfWeek === "Weekend") return Math.round((windowDays / 7) * 2);
+  if (dayOfWeek === "Weekend") return Math.round((seasonDays / 7) * 2);
   const idx = WEEKDAY_INDEX[dayOfWeek];
-  if (idx === undefined) return Math.floor(windowDays / 7); // e.g. multi-day labels like "Tue-Fri" -- treat as one weekly slot
-  const today = new Date();
+  if (idx === undefined) return Math.floor(seasonDays / 7); // e.g. multi-day labels like "Tue-Fri" -- treat as one weekly slot
   let count = 0;
   for (let d = 0; d < windowDays; d++) {
     const day = new Date(today);
     day.setUTCDate(day.getUTCDate() + d);
-    if (day.getUTCDay() === idx) count++;
+    if (day.getUTCDay() === idx && inSeasonOn(day, seasonStart, seasonEnd)) count++;
   }
   return count;
 }
@@ -3310,11 +3327,11 @@ async function handleCoverageAlerts(env) {
   // Recurring rows fetched separately (need day_of_week + recurrence per
   // row to estimate occurrences, which isn't expressible as a plain COUNT).
   const { results: recurringRows } = await env.DB.prepare(
-    `SELECT city, day_of_week, recurrence FROM events WHERE event_date IS NULL AND city IS NOT NULL AND city != ''`
+    `SELECT city, day_of_week, recurrence, season_start, season_end FROM events WHERE event_date IS NULL AND recurrence != 'irregular' AND city IS NOT NULL AND city != ''`
   ).all();
   const recurringByCity = new Map();
   for (const r of recurringRows) {
-    const occurrences = estimateOccurrencesInWindow(r.day_of_week, r.recurrence, COVERAGE_LOOKAHEAD_DAYS);
+    const occurrences = estimateOccurrencesInWindow(r.day_of_week, r.recurrence, COVERAGE_LOOKAHEAD_DAYS, r.season_start, r.season_end);
     recurringByCity.set(r.city, (recurringByCity.get(r.city) || 0) + occurrences);
   }
 
@@ -3450,7 +3467,7 @@ async function handleSourceFreshness(env) {
   const { results: src } = await env.DB.prepare(
     `SELECT s.id, s.city, s.platform, s.mode, s.last_run_at, s.last_run_status, s.source_key, s.method, s.adapter_type, s.cadence,
             COUNT(e.id) AS total,
-            SUM(CASE WHEN e.id IS NOT NULL AND (e.event_date IS NULL OR e.event_date >= date('now')) THEN 1 ELSE 0 END) AS upcoming,
+            SUM(CASE WHEN e.event_date >= date('now') AND e.event_date <= date('now', '+${FRESHNESS_WINDOW_DAYS} days') THEN 1 ELSE 0 END) AS upcoming,
             MAX(e.created_at) AS last_added,
             MAX(CASE WHEN e.event_date >= date('now') THEN e.event_date END) AS furthest
      FROM scrape_sources s LEFT JOIN events e ON e.source_id = s.id
@@ -3463,6 +3480,19 @@ async function handleSourceFreshness(env) {
     const ms = Date.parse(String(t).includes("T") ? t : String(t).replace(" ", "T") + "Z");
     return Number.isFinite(ms) ? Math.floor((now - ms) / 86400000) : null;
   };
+  // Recurring rows (no event_date), once: feeds both the per-source "upcoming" count (60-day window, in season
+  // only) and the per-city count below. Irregular rows never display, so they never count.
+  const { results: rec } = await env.DB.prepare(
+    `SELECT source_id, city, day_of_week, recurrence, season_start, season_end FROM events
+     WHERE event_date IS NULL AND recurrence != 'irregular'`
+  ).all();
+  const recBySource = new Map();
+  for (const r of rec) {
+    if (r.source_id == null) continue;
+    recBySource.set(r.source_id, (recBySource.get(r.source_id) || 0) +
+      estimateOccurrencesInWindow(r.day_of_week, r.recurrence, FRESHNESS_WINDOW_DAYS, r.season_start, r.season_end));
+  }
+  for (const r of src) r.upcoming = (r.upcoming || 0) + (recBySource.get(r.id) || 0);
   const sources = src.map((r) => {
     let status, detail;
     if (r.mode === "auto") {
@@ -3488,13 +3518,10 @@ async function handleSourceFreshness(env) {
     `SELECT city, COUNT(*) AS n FROM events WHERE event_date IS NOT NULL AND event_date >= date('now')
        AND event_date <= date('now', '+${COVERAGE_LOOKAHEAD_DAYS} days') AND city IS NOT NULL AND city != '' GROUP BY city`
   ).all();
-  const { results: rec } = await env.DB.prepare(
-    `SELECT city, day_of_week, recurrence FROM events WHERE event_date IS NULL AND city IS NOT NULL AND city != ''`
-  ).all();
   const cityMap = new Map();
   const bump = (c, k, n) => { const o = cityMap.get(c) || { city: c, dated: 0, recurring: 0 }; o[k] += n; cityMap.set(c, o); };
   for (const d of dated) bump(d.city, "dated", d.n);
-  for (const r of rec) bump(r.city, "recurring", estimateOccurrencesInWindow(r.day_of_week, r.recurrence, COVERAGE_LOOKAHEAD_DAYS));
+  for (const r of rec) if (r.city) bump(r.city, "recurring", estimateOccurrencesInWindow(r.day_of_week, r.recurrence, COVERAGE_LOOKAHEAD_DAYS, r.season_start, r.season_end));
   const cities = [...cityMap.values()].map((c) => ({ ...c, total: c.dated + c.recurring })).sort((a, b) => b.total - a.total);
   const runHistory = await loadSourceRunHistory(env);
   enrichSourcesForTriage(sources, cities, runHistory);
