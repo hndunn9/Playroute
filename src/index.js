@@ -3418,7 +3418,8 @@ const MANUAL_SOURCE_KEYWORDS = {
   74: "Rush Bowls",
   75: "Farmers Market",
   76: "Louisville Community Yoga",
-  77: "Mindful Yoga"
+  77: "Mindful Yoga",
+  82: "CU Museum of Natural History"
 };
 
 // ── SOURCE + CITY FRESHNESS ── full (not problems-only) view for the admin
