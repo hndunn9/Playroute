@@ -98,3 +98,59 @@ test("Stripe form encoding and subscription mapping", () => {
   assert.equal(s.customer, "cus_1");
   assert.equal(s.current_period_end, new Date(1797000000 * 1000).toISOString());
 });
+
+import { noticeDue, noticeEligible, daysUntil, renewalEmail, summarizeMemberships, adminAuthorized, NOTICE_WINDOW } from "../src/plus.js";
+
+test("renewal notice timing follows the 25-40 day window, then a 7-day reminder", () => {
+  const none = new Set();
+  assert.equal(noticeDue(45, none), null);
+  assert.equal(noticeDue(39, none), null);
+  assert.deepEqual(noticeDue(38, none), { kind: "annual_notice", late: false });
+  assert.ok(NOTICE_WINDOW.sendAt <= NOTICE_WINDOW.to && NOTICE_WINDOW.sendAt >= NOTICE_WINDOW.from);
+  assert.deepEqual(noticeDue(25, none), { kind: "annual_notice", late: false });
+  assert.deepEqual(noticeDue(10, none), { kind: "annual_notice", late: true }, "missed window still sends, flagged late");
+  const notified = new Set(["annual_notice"]);
+  assert.equal(noticeDue(20, notified), null);
+  assert.deepEqual(noticeDue(7, notified), { kind: "reminder_7", late: false });
+  assert.equal(noticeDue(5, new Set(["annual_notice", "reminder_7"])), null);
+  assert.equal(noticeDue(0, none), null);
+});
+
+test("only real memberships (or testers) with auto-renew on get notices", () => {
+  const env = { PLUS_TEST_EMAILS: "me@test.co" };
+  assert.equal(noticeEligible({ status: "active", source: "stripe", cancel_at_period_end: 0, email: "a@b.co" }, env), true);
+  assert.equal(noticeEligible({ status: "active", source: "stripe", cancel_at_period_end: 1, email: "a@b.co" }, env), false);
+  assert.equal(noticeEligible({ status: "active", source: "mock", cancel_at_period_end: 0, email: "a@b.co" }, env), false);
+  assert.equal(noticeEligible({ status: "active", source: "mock", cancel_at_period_end: 0, email: "me@test.co" }, env), true);
+  assert.equal(noticeEligible({ status: "canceled", source: "stripe", cancel_at_period_end: 0, email: "a@b.co" }, env), false);
+});
+
+test("renewal email states date, amount, and a one-step cancel link", () => {
+  const m = renewalEmail({ kind: "annual_notice", periodEnd: "2027-01-20 18:00:00", amountCents: 2000, cancelUrl: "https://playroute.co/plus/cancel?t=x", manageUrl: "https://playroute.co/?plus=account" });
+  assert.match(m.subject, /renews on January 20, 2027/);
+  for (const part of [m.text, m.html]) {
+    assert.match(part, /\$20\.00/);
+    assert.match(part, /plus\/cancel\?t=x/);
+    assert.match(part, /January 20, 2027/);
+  }
+  assert.match(renewalEmail({ kind: "reminder_7", periodEnd: "2027-01-20", cancelUrl: "c", manageUrl: "m" }).subject, /in 7 days/);
+});
+
+test("days until renewal and the admin summary", () => {
+  const now = Date.parse("2026-12-13T12:00:00Z");
+  assert.equal(daysUntil("2027-01-20 12:00:00", now), 38);
+  const rows = [
+    { source: "stripe", status: "active", cancel_at_period_end: 0, current_period_end: "2026-12-30 00:00:00", renewal_amount_cents: 2000, notice_state: "due" },
+    { source: "stripe", status: "active", cancel_at_period_end: 1, current_period_end: "2026-12-20 00:00:00", notice_state: "n/a" },
+    { source: "stripe", status: "past_due", cancel_at_period_end: 0, current_period_end: "2027-06-01 00:00:00", notice_state: "scheduled" },
+    { source: "mock", status: "active", cancel_at_period_end: 0, current_period_end: "2026-12-20 00:00:00", notice_state: "n/a" }
+  ];
+  assert.deepEqual(summarizeMemberships(rows, now), { active: 3, active_test: 1, auto_renew_off: 1, past_due: 1, renewing_30: 1, renewing_30_cents: 2000, notices_due: 1, notices_late: 0 });
+});
+
+test("admin renewals need the ADMIN_TOKEN secret", () => {
+  const req = (h) => new Request("https://playroute.co/api/admin/plus/renewals", { headers: h });
+  assert.equal(adminAuthorized(req({ "X-Admin-Token": "s3cret" }), { ADMIN_TOKEN: "s3cret" }), true);
+  assert.equal(adminAuthorized(req({ "X-Admin-Token": "nope00" }), { ADMIN_TOKEN: "s3cret" }), false);
+  assert.equal(adminAuthorized(req({}), {}), false, "no secret set = locked");
+});

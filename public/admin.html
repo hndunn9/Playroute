@@ -450,6 +450,21 @@
   <section class="view" id="view-growth" data-view="growth">
     <header class="view-head"><div><p class="eyebrow">Audience and engagement</p><h1>Growth</h1></div></header>
     <div class="cols">
+  <div class="card" id="plusRenewalsCard">
+    <h2>💳 Plus memberships &amp; renewals</h2>
+    <p>Every membership renewing soon, and whether its renewal email went out. The required notice goes 38 days before each yearly renewal (Colorado allows 25–40), plus a reminder 7 days out. Test memberships only get emails if their address is in <code>PLUS_TEST_EMAILS</code>.</p>
+    <div id="plusAdminKeyRow" style="display:none;margin:8px 0;">
+      <label style="font-size:13px;">Admin key (the <code>ADMIN_TOKEN</code> Worker secret; saved on this device)
+        <input id="plusAdminKey" type="password" autocomplete="off" style="width:100%;margin-top:4px;"></label>
+      <button class="btn-sm" onclick="savePlusAdminKey()">Save key</button>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+      <button class="btn-sm ghost" onclick="loadPlusRenewals()">Refresh</button>
+      <button class="btn-sm" onclick="plusRenewalAction({action:'send_due'}, 'Send every renewal email that is due now?')">Send due emails now</button>
+      <label style="font-size:13px;align-self:center;">Show next <select id="plusRenewalDays" onchange="loadPlusRenewals()"><option value="30">30</option><option value="60" selected>60</option><option value="120">120</option><option value="400">400</option></select> days</label>
+    </div>
+    <div id="plusRenewalsOutput"><div class="pending-empty">Open this view to load.</div></div>
+  </div>
   <div class="card">
     <h2>📊 Live stats</h2>
     <p>Pulls straight from /api/stats — active users, clicks, newsletter visits.</p>
@@ -1169,6 +1184,79 @@ async function loadStats(){
   }
 }
 
+// ── Plus memberships & renewals (src/plus.js handleAdminPlusRenewals). Member
+// emails, so it needs the ADMIN_TOKEN secret, kept in this browser only.
+function plusAdminKey(){ try{ return localStorage.getItem('pr_adminToken') || ''; }catch(e){ return ''; } }
+function savePlusAdminKey(){
+  const v = document.getElementById('plusAdminKey').value.trim();
+  try{ localStorage.setItem('pr_adminToken', v); }catch(e){}
+  loadPlusRenewals();
+}
+async function plusAdminFetch(opts){
+  const days = (document.getElementById('plusRenewalDays')||{}).value || 60;
+  const res = await fetch(`/api/admin/plus/renewals?days=${days}`, {...(opts||{}), headers:{'Content-Type':'application/json','X-Admin-Token':plusAdminKey()}});
+  const data = await res.json().catch(()=>({}));
+  if(res.status===401 || res.status===503){
+    document.getElementById('plusAdminKeyRow').style.display = '';
+    throw new Error(data.error || 'Admin key required');
+  }
+  if(!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  document.getElementById('plusAdminKeyRow').style.display = 'none';
+  return data;
+}
+function plusDate(s){ if(!s) return '—'; const d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(' ','T')+'Z'); return isNaN(d) ? s : d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}); }
+async function loadPlusRenewals(){
+  const out = document.getElementById('plusRenewalsOutput');
+  out.innerHTML = '<div class="pending-empty">Loading…</div>';
+  try{
+    const d = await plusAdminFetch();
+    const s = d.summary;
+    const tile = (v,l)=>`<div class="pk-stat"><b>${v}</b>${l}</div>`;
+    const noticeLabel = {sent:'✅ Sent', due:'⏳ Due now', late:'⚠️ Late (past day 25)', scheduled:'Scheduled', 'n/a':'—'};
+    const rows = d.upcoming.map(r=>{
+      const n = r.notices || {};
+      const test = r.source !== 'stripe';
+      return `<tr>
+        <td>${escapeHtml(r.email)}${test?` <span class="fine">(${escapeHtml(r.source)})</span>`:''}</td>
+        <td>${plusDate(r.current_period_end)}<div class="fine">${r.days_left} day${r.days_left===1?'':'s'}</div></td>
+        <td>$${((r.renewal_amount_cents ?? 2000)/100).toFixed(2)}</td>
+        <td>${r.status==='past_due'?'⚠️ Past due':r.cancel_at_period_end?'Off (ends)':escapeHtml(r.status==='active'?'On':r.status)}</td>
+        <td>${noticeLabel[r.notice_state]||r.notice_state}${n.annual_notice?`<div class="fine">${plusDate(n.annual_notice.sent_at)}${n.annual_notice.late?' · late':''}</div>`:(r.notice_state==='scheduled'?`<div class="fine">${plusDate(r.notice_on)}</div>`:'')}</td>
+        <td>${n.reminder_7?`✅ ${plusDate(n.reminder_7.sent_at)}`:'—'}</td>
+        <td style="white-space:nowrap;">
+          <button class="btn-sm ghost" onclick="plusRenewalAction({action:'send_one',user_id:${r.user_id},kind:'annual_notice'}, 'Email the renewal notice to this member now?')">Send notice</button>
+          ${test?`<button class="btn-sm ghost" onclick="plusRenewalAction({action:'simulate_renewal',user_id:${r.user_id},days:30}, 'Move this test membership to renew in 30 days?')">Renew in 30d (test)</button>`:''}
+        </td></tr>`;
+    }).join('');
+    out.innerHTML = `<div class="pk-stat-grid">
+        ${tile(s.active,'active members')}
+        ${tile(s.renewing_30,'renewing in 30 days')}
+        ${tile('$'+(s.renewing_30_cents/100).toFixed(2),'renewing in 30 days ($)')}
+        ${tile(s.auto_renew_off,'auto-renew off')}
+        ${tile(s.past_due,'past due')}
+        ${tile(s.notices_due + s.notices_late,'notices due now')}
+      </div>
+      ${s.active_test?`<p class="fine">${s.active_test} test membership${s.active_test===1?'':'s'} (mock or Stripe test mode) not counted above.</p>`:''}
+      ${s.notices_late?`<p class="fine" style="color:#A33;">⚠️ ${s.notices_late} notice${s.notices_late===1?' is':'s are'} inside 25 days and still unsent. Send now.</p>`:''}
+      ${d.upcoming.length?`<div style="overflow-x:auto;"><table class="pk-table" style="width:100%;font-size:13px;border-collapse:collapse;">
+        <thead><tr><th align="left">Member</th><th align="left">Renews</th><th align="left">Amount</th><th align="left">Auto-renew</th><th align="left">Renewal notice</th><th align="left">7-day reminder</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`:`<div class="pending-empty">No memberships renewing in this window (${d.total} total).</div>`}`;
+  }catch(err){
+    out.innerHTML = `<div class="pending-empty">${escapeHtml(err.message)}</div>`;
+  }
+}
+async function plusRenewalAction(body, confirmText){
+  if(confirmText && !confirm(confirmText)) return;
+  try{
+    const d = await plusAdminFetch({method:'POST', body:JSON.stringify(body)});
+    if(d.results){
+      const ok = d.results.filter(r=>r.sent).length, bad = d.results.filter(r=>r.sent===false);
+      alert(`${ok} email${ok===1?'':'s'} sent.${bad.length?`\n${bad.length} failed: ${bad.map(b=>b.error).join('; ')}`:''}`);
+    } else if(d.note){ alert(d.note); }
+    loadPlusRenewals();
+  }catch(err){ alert(err.message); }
+}
+
 function escapeHtml(s){
   return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
@@ -1682,7 +1770,7 @@ const viewLoaded = {};
 const VIEW_LOADERS = {
   review: () => { loadPendingEvents(); loadReviewFeedback(); checkPendingDuplicates(); },
   pipeline: () => { loadSources(); loadFreshness(); },
-  growth: () => { loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
+  growth: () => { loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
   experiments: () => loadRecExperiment(),
   content: () => loadPlaygroundsForPhoto(),
   partners: () => pkLoad(),
