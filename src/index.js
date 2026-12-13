@@ -6465,6 +6465,14 @@ async function handleSubscribe(request, env) {
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return json({ error: "Valid email required" }, 400);
   }
+  // Denver metro waitlist (Dec 2026): the weekly email is Boulder-area only, so these emails go in their own
+  // table and never into the send list (sendApprovedNewsletter reads subscribers WHERE active = 1 only).
+  if (body.waitlist === "denver") {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO newsletter_waitlist (email, region) VALUES (?, 'denver')`
+    ).bind(email).run();
+    return json({ ok: true });
+  }
   await env.DB.prepare(
     `INSERT INTO subscribers (email, active) VALUES (?, 1)
      ON CONFLICT(email) DO UPDATE SET active = 1, unsubscribed_at = NULL`
