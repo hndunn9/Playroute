@@ -374,3 +374,21 @@ keep reads proportional to traffic:
   GA4 Pick events carry `card_variant` (compare feed engagement by `experiment_impression` there). The partner page
   shows both formats. Its terms name **Playroute LLC** and say clicks and conversions aren't
   guaranteed. Don't add copy there that promises a fixed spot or format.
+- **Playroute Plus** (Dec 2026, `src/plus.js`, **feature-flagged off**): free = next 7 days (`PLUS_FREE_DAYS`), Plus
+  ($20/year) = the rest of the 90-day list. Launch = flip `PLUS_PUBLIC` (src/plus.js) and `FEATURE_PLUS_ENABLED`
+  (public/index.html) in one PR. Previews: `?ff_plus=free` (non-member view), `?ff_plus=plus` (member view, no sign-in),
+  `?ff_plus=1` (real flow: emailed 6-digit code or one-tap link, test checkout at `/plus/mock-checkout` with no charge,
+  test billing at `/plus/mock-billing`). Previews are ignored once `PLUS_PUBLIC` is on.
+  Gate: `/api/events` stays one public edge-cached list; gated, it returns only the free window plus `X-Plus-Locked`
+  (count) and `X-Plus-Locked-From` headers, and keeps `?event=<id>` (shared links always open). Members get the rest
+  from `/api/plus/events` (private, not cached). Never make `/api/events` vary by cookie: the edge cache would leak it.
+  Sign-in: HttpOnly `pr_sess` cookie, 400 days, renewed at most monthly (one write); D1 stores only sha256 hashes.
+  Visitors without the cookie cost no extra reads. Codes: 15 min, 5 tries, 5 per email per hour. The magic link GET
+  shows a button and signs in on POST (email scanners pre-open links).
+  Memberships in `plus_entitlements.source`: `stripe` | `stripe_test` | `mock`. Mock and Stripe-test rows count only
+  in a preview or for `PLUS_TEST_EMAILS`, so pre-launch test purchases never become free memberships.
+  Real Stripe (when the LLC/EIN exist): secrets `STRIPE_SECRET_KEY` (sk_test_ first), `STRIPE_PRICE_ID`,
+  `STRIPE_WEBHOOK_SECRET`; webhook URL `/api/stripe-webhook` (checkout.session.completed, customer.subscription.*).
+  Webhook is idempotent (`plus_stripe_events`) and ignores events older than the last one applied.
+  GA4: plus_gate_view, plus_sheet_open, plus_signup_start, plus_code_sent, plus_signed_in, plus_checkout_start,
+  plus_purchase, plus_manage (each carries `plus_preview`). Tables: `migrations/2026-12-13-playroute-plus.sql`.
