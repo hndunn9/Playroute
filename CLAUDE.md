@@ -301,6 +301,13 @@ keep reads proportional to traffic:
   `tool_choice` (`tool`/`any`). Text parsing (`parseAgentReply`) is the fallback.
   Run `node src/newsletter-agent-eval.js` after changing the helpers.
 - **Newsletter offer slot** (the tan strip above the Ko-fi ask, `digestOfferHtml`/`digestOfferText` in src/index.js): shows the Little Grove PLAYROUTE code (10% off, owner 2026-12-05) through `DIGEST_LITTLE_GROVE.until` (2026-12-31, Mountain time), then falls back to the Best Day Ever Kids affiliate line by itself. It is built at send time, so it is not stored in `newsletter_drafts`; a template change must be merged before Sunday's send.
+- **Weekly email card** (Dec 2026, `buildNlNudge` in public/index.html): a card under the first day's events with the
+  email field already open ("Plan your week in 2 minutes" / "Send me Sunday"). Caps unchanged (once per visit, 4+ days
+  apart, 3 showings max, gone for good after a dismiss or a sign-up; owner: stay gone after a dismiss). Not shown on visits
+  from the newsletter, in searches, or when the new-area card shows. **Denver metro visitors get a waitlist version** (the email
+  is Boulder-area only): `/api/subscribe` with `{waitlist:"denver"}` writes `newsletter_waitlist` (migration
+  `2026-12-13-newsletter-waitlist.sql`, run before merge), never `subscribers`, so the Sunday send can't reach them. GA4:
+  `newsletter_nudge` (shown/dismiss), `sign_up` (method newsletter_nudge), `newsletter_waitlist` (region denver).
 - **Search** (`public/index.html`): `SEARCH_ALIASES` rewrites zip codes to towns and "north boulder" to "nobo". When a
   query matches nothing at all (ignoring filters), `correctSearch` swaps each unknown word for the closest word in the
   site's own titles/venues/cities (edit distance 1, or 2 for 7+ letters) and keeps it only if that finds results. The
