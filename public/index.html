@@ -763,6 +763,50 @@ main{
   letter-spacing:0.01em;order:-1;
 }
 
+/* ── PLAYROUTE PLUS — behind FEATURE_PLUS_ENABLED / ?ff_plus= (src/plus.js) ── */
+.plus-bar{
+  position:sticky;top:0;z-index:60;display:flex;flex-wrap:wrap;align-items:center;gap:6px;
+  padding:8px 12px;background:var(--hero-plate);color:var(--on-dark);font-size:12px;
+}
+.plus-bar b{font-weight:700;letter-spacing:.06em;text-transform:uppercase;font-size:10.5px;color:var(--on-dark-soft);margin-right:4px;}
+.plus-bar a{color:var(--on-dark);text-decoration:none;padding:6px 10px;min-height:32px;box-sizing:border-box;display:inline-flex;align-items:center;border-radius:100px;border:1px solid var(--on-dark-soft);}
+.plus-bar a[aria-current="true"]{background:var(--on-dark);color:var(--hero-plate);border-color:var(--on-dark);}
+.plus-bar .plus-bar-exit{margin-left:auto;border-color:transparent;text-decoration:underline;}
+.plus-chip-mark{margin-left:4px;color:var(--gold);font-weight:700;}
+.plus-sheet .drawer-body{padding-bottom:28px;}
+.plus-kicker{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--gold);margin:0 0 4px;}
+.plus-lede{font-size:14px;line-height:1.5;color:var(--ink-soft);margin:0 0 14px;}
+.plus-perks{list-style:none;padding:0;margin:0 0 16px;}
+.plus-perks li{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;color:var(--ink);padding:7px 0;border-bottom:1px solid var(--fog);}
+.plus-perks li:last-child{border-bottom:0;}
+.plus-perks .tick{flex-shrink:0;color:var(--sky);font-weight:700;}
+.plus-price{display:flex;align-items:baseline;gap:8px;margin:0 0 12px;color:var(--ink);}
+.plus-price strong{font-family:'Playfair Display',serif;font-size:26px;}
+.plus-price span{font-size:13px;color:var(--ink-soft);}
+.plus-field{display:block;margin:0 0 12px;}
+.plus-field span{display:block;font-size:13px;font-weight:600;color:var(--ink);margin-bottom:6px;}
+.plus-field input{
+  width:100%;box-sizing:border-box;min-height:48px;padding:10px 14px;font-size:16px;
+  border:1px solid var(--fog);border-radius:var(--radius-sm);background:var(--cream);color:var(--ink);
+}
+.plus-field input:focus-visible,.plus-btn:focus-visible,.plus-link:focus-visible,.plus-bar a:focus-visible{outline:3px solid var(--clay);outline-offset:2px;}
+.plus-code{letter-spacing:.4em;font-variant-numeric:tabular-nums;text-align:center;}
+.plus-btn{
+  display:block;width:100%;min-height:48px;border-radius:100px;border:1px solid var(--sky);
+  background:var(--sky);color:var(--on-fill);font-size:15px;font-weight:600;cursor:pointer;margin:6px 0;
+}
+.plus-btn.alt{background:transparent;color:var(--sky);}
+.plus-btn[disabled]{opacity:.6;cursor:wait;}
+.plus-link{background:none;border:0;padding:10px 2px;min-height:44px;color:var(--sky);font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:underline;}
+.plus-msg{font-size:13px;line-height:1.45;color:var(--ink-soft);margin:6px 0 10px;}
+.plus-msg.err{color:var(--ember);font-weight:600;}
+.plus-note{font-size:12px;line-height:1.45;color:var(--ink-soft);margin:10px 0 0;}
+.plus-test{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;background:var(--gold);color:var(--on-fill);border-radius:100px;padding:3px 9px;margin-bottom:10px;}
+.plus-status{background:var(--parchment);border:1px solid var(--fog);border-radius:var(--radius-md);padding:12px 14px;margin:0 0 12px;font-size:13.5px;color:var(--ink);}
+.plus-status div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;}
+.plus-status span{color:var(--ink-soft);}
+.sp-card.plus-card .sp-label{color:var(--gold);}
+
 /* ── PLAYROUTE'S PICKS (partner placements) — behind FEATURE_PICKS_ENABLED ── */
 .picks-section{margin-bottom:8px;}
 .picks-heading{font-family:'DM Sans',sans-serif;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--bark);margin:4px 0 10px;display:flex;justify-content:space-between;gap:8px;}
@@ -1512,6 +1556,18 @@ footer{
   </div>
 </div>
 
+<!-- Playroute Plus sign-up / account sheet (see PLUS section in the script). -->
+<div class="drawer-overlay" id="plusSheetOverlay" onclick="closePlusSheet()" hidden>
+  <div class="drawer plus-sheet" id="plusSheet" role="dialog" aria-modal="true" aria-labelledby="plusSheetTitle" onclick="event.stopPropagation()">
+    <div class="drawer-handle"></div>
+    <div class="drawer-header">
+      <div class="drawer-title" id="plusSheetTitle" tabindex="-1">Playroute Plus</div>
+    </div>
+    <div class="drawer-body" id="plusSheetBody"></div>
+    <div class="sr-only" aria-live="polite" id="plusLive"></div>
+  </div>
+</div>
+
 <div class="drawer-overlay" id="aboutDrawerOverlay" onclick="closeAboutDrawer()">
   <div class="drawer" id="aboutDrawer" onclick="event.stopPropagation()">
     <div class="drawer-handle"></div>
@@ -1690,12 +1746,13 @@ async function loadData(){
   const picksLoad = loadPicks();
   try{
     const [eventsRes, pgRes, hikesRes] = await Promise.all([
-      fetch(`${API_BASE}/api/events${denverPreviewQuery()}`),
+      fetch(`${API_BASE}/api/events${eventsQuery()}`),
       fetch(`${API_BASE}/api/playgrounds${denverPreviewQuery()}`),
       fetch(`${API_BASE}/api/hikes${denverPreviewQuery()}`)
     ]);
     if(!eventsRes.ok || !pgRes.ok || !hikesRes.ok) throw new Error("API returned a non-OK status");
     events = await eventsRes.json();
+    readPlusLockedHeaders(eventsRes);
     playgrounds = await pgRes.json();
     hikes = await hikesRes.json();
     dataLoadFailed = false;
@@ -1704,9 +1761,12 @@ async function loadData(){
     dataLoadFailed = true;
   }
   await picksLoad;
+  if(!dataLoadFailed) await loadPlus();
+  renderPlusPreviewBar();
   renderAll();
   initAreaAnnouncement();
   handleEventDeepLink();
+  handlePlusReturn();
   // Pageview beacon moved here (was fired eagerly at bootstrap, before
   // any data had loaded) so it can report saw_recommended accurately --
   // that can only be known once renderFeed() has actually run and decided
@@ -2579,6 +2639,7 @@ function renderFeed(){
     wireInlineCalendar(ev, card);
   });
   if(!picksPlaced && shown>0) placePicks(); // fewer than 3 days showing: end of the list
+  if(!["today","tomorrow"].includes(activeWhen) || activeSearch){ const plusCard = buildPlusCard(); if(plusCard) feed.appendChild(plusCard); }
   document.getElementById("resultCount").textContent = activeSearch ? `${shown} upcoming · all dates${searchCorrection ? ` · showing results for “${searchCorrection.to}”` : ""}` : `${shown} upcoming`;
   lastShownCount = shown;
   if(shown===0){
@@ -2597,6 +2658,7 @@ function renderFeed(){
     } else {
       feed.innerHTML = widenTimeframeEmptyState();
     }
+    const plusCard = buildPlusCard(); if(plusCard) feed.appendChild(plusCard);
   }
 }
 
@@ -2958,6 +3020,287 @@ function recordAffinity(meta){
 // until then, only visible via ?ff_recommended=1, so you can preview it
 // live on the real site without editing code each time, and without any
 // regular visitor seeing it while it's still being evaluated.
+/* ── PLAYROUTE PLUS ──
+   Free: the next 7 days. Plus ($20/year): everything ahead. OFF for everyone
+   until FEATURE_PLUS_ENABLED is true (flip PLUS_PUBLIC in src/plus.js in the
+   same PR). Previews, one page load each, no code change:
+     ?ff_plus=free  the free tier as a non-member sees it
+     ?ff_plus=plus  the member view (no sign-in)
+     ?ff_plus=1     the real flow: email code, test checkout (no charge), member view
+   With the flag off and no param, nothing extra is fetched. */
+const FEATURE_PLUS_ENABLED = false;
+const PLUS_FREE_DAYS = 7;
+let plusState = null;   // /api/plus/me payload once known
+let plusLocked = null;  // {count, from} from /api/events headers (non-members)
+let plusEmail = "";     // email typed in the sheet, for the code step
+let plusReturnFocus = null;
+function plusPreview(){
+  if(FEATURE_PLUS_ENABLED) return null;
+  try{ const v = new URLSearchParams(location.search).get("ff_plus"); return ["free","plus","1"].includes(v) ? v : null; }catch(e){ return null; }
+}
+function plusGateOn(){ return FEATURE_PLUS_ENABLED || !!plusPreview(); }
+function plusIsMember(){ return !!(plusState && plusState.plus); }
+function plusQS(){ const p = plusPreview(); return p ? `ff_plus=${p}` : ""; }
+// API calls that change state run the real flow even from the free preview.
+function plusApiQS(){ return plusPreview() ? "?ff_plus=1" : ""; }
+function plusGa(name, params){ ga(name, {...(params||{}), plus_preview: plusPreview() || "none"}); }
+// Query for /api/events: Denver preview + Plus preview + a shared event id
+// (kept in the free list so a shared link always opens).
+function eventsQuery(){
+  const q = new URLSearchParams();
+  if(isDenverPreview()) q.set("ff_denver","1");
+  const p = plusPreview(); if(p) q.set("ff_plus", p);
+  if(plusGateOn()){ const id = new URLSearchParams(location.search).get("event"); if(id) q.set("event", id); }
+  const s = q.toString(); return s ? "?"+s : "";
+}
+function readPlusLockedHeaders(res){
+  if(!plusGateOn()) return;
+  const n = Number(res.headers.get("X-Plus-Locked"));
+  plusLocked = Number.isFinite(n) && n > 0 ? {count:n, from:res.headers.get("X-Plus-Locked-From") || null} : null;
+}
+// After the free list loads: who is this, and (members) the rest of the list.
+async function loadPlus(){
+  if(!plusGateOn()) return;
+  const p = plusPreview();
+  if(p === "plus"){ plusState = {plus:true, signed_in:true, mode:"preview-plus", price:"$20/year", status:"active"}; plusLocked = null; return; }
+  if(p === "free"){ plusState = {plus:false, signed_in:false, mode:"preview-free", price:"$20/year"}; return; }
+  try{
+    const r = await fetch(`${API_BASE}/api/plus/me${plusApiQS()}`, {credentials:"same-origin"});
+    plusState = await r.json();
+  }catch(e){ plusState = null; }
+  if(plusIsMember()){
+    try{
+      const r = await fetch(`${API_BASE}/api/plus/events${plusApiQS()}`, {credentials:"same-origin"});
+      if(r.ok){
+        const more = await r.json();
+        const have = new Set(events.map(e=>String(e.id)));
+        events = events.concat(more.filter(e=>!have.has(String(e.id))));
+        plusLocked = null;
+      }
+    }catch(e){}
+  }
+}
+function plusFmtDay(iso){
+  if(!iso) return "";
+  const d = new Date(iso); if(isNaN(d)) return "";
+  return d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
+}
+function plusRangeLocked(id){ return plusGateOn() && !plusIsMember() && (id==="twoweeks" || id==="all"); }
+
+// Upsell / member card at the end of the feed, in the standard .sp-card style.
+function buildPlusCard(){
+  if(!plusGateOn() || !plusState && !plusPreview()) return null;
+  const card = document.createElement("div");
+  card.className = "sp-card sp-solo sp-item plus-card";
+  if(plusIsMember()){
+    card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
+      <div class="sp-text">You're a member. Every upcoming event is in your feed.</div>
+      <button type="button" class="sp-btn" onclick="openPlusSheet('account','member_card')">Manage membership</button></div>`;
+    return card;
+  }
+  if(!plusLocked) return null;
+  const from = plusFmtDay(plusLocked.from);
+  const lead = activeSearch ? `Search covers the next ${PLUS_FREE_DAYS} days.` : "Planning ahead?";
+  card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
+    <div class="sp-text">${lead} <b>${plusLocked.count} more event${plusLocked.count===1?"":"s"}</b>${from?` from ${escapeHtml(from)} on`:""} are in Plus, ${escapeHtml((plusState&&plusState.price)||"$20/year")}.</div>
+    <button type="button" class="sp-btn" onclick="openPlusSheet('pitch','feed_card')">See what's ahead</button></div>`;
+  if(!buildPlusCard._seen){ buildPlusCard._seen = true; plusGa("plus_gate_view",{locked_count:plusLocked.count}); }
+  return card;
+}
+
+// ── Sheet ──
+function plusSay(msg){ const el = document.getElementById("plusLive"); if(el){ el.textContent = ""; setTimeout(()=>{ el.textContent = msg; }, 30); } }
+function openPlusSheet(step, from){
+  const ov = document.getElementById("plusSheetOverlay");
+  plusReturnFocus = document.activeElement;
+  ov.hidden = false;
+  requestAnimationFrame(()=>{ ov.classList.add("open"); document.getElementById("plusSheet").classList.add("open"); });
+  if(!step) step = plusIsMember() ? "account" : (plusState && plusState.signed_in ? "checkout" : "pitch");
+  renderPlusStep(step);
+  plusGa("plus_sheet_open",{step, from:from||"unknown"});
+  document.addEventListener("keydown", plusKeydown);
+}
+function closePlusSheet(){
+  const ov = document.getElementById("plusSheetOverlay");
+  ov.classList.remove("open"); document.getElementById("plusSheet").classList.remove("open");
+  document.removeEventListener("keydown", plusKeydown);
+  setTimeout(()=>{ ov.hidden = true; }, 250);
+  if(plusReturnFocus && plusReturnFocus.focus) plusReturnFocus.focus();
+}
+// Esc closes; Tab stays inside the sheet.
+function plusKeydown(e){
+  if(e.key==="Escape"){ e.preventDefault(); closePlusSheet(); return; }
+  if(e.key!=="Tab") return;
+  const f = [...document.querySelectorAll("#plusSheet button, #plusSheet input, #plusSheet a[href]")].filter(el=>!el.disabled && el.offsetParent!==null);
+  if(!f.length) return;
+  const first = f[0], last = f[f.length-1];
+  if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+}
+function plusTestBadge(){ return (plusPreview() || (plusState && /mock/.test(plusState.checkout||""))) ? `<span class="plus-test">Preview · test checkout, no charge</span>` : ""; }
+function renderPlusStep(step, msg, isErr){
+  const body = document.getElementById("plusSheetBody");
+  const title = document.getElementById("plusSheetTitle");
+  const price = (plusState && plusState.price) || "$20/year";
+  const note = msg ? `<p class="plus-msg${isErr?" err":""}" role="${isErr?"alert":"status"}">${escapeHtml(msg)}</p>` : "";
+  let html = "", focusSel = null;
+  if(step==="pitch"){
+    title.textContent = "Plan further ahead with Plus";
+    const n = plusLocked ? plusLocked.count : null;
+    html = `${plusTestBadge()}<p class="plus-kicker">Playroute Plus</p>
+      <p class="plus-lede">Free shows the next ${PLUS_FREE_DAYS} days. Plus shows everything we know about${n?`, ${n} more events right now`:""}, so you can book camps, classes and weekends before they fill.</p>
+      <ul class="plus-perks">
+        <li><span class="tick" aria-hidden="true">✓</span><span>Every upcoming event, not just this week</span></li>
+        <li><span class="tick" aria-hidden="true">✓</span><span>Search and filters across all dates</span></li>
+        <li><span class="tick" aria-hidden="true">✓</span><span>Supports one local parent keeping Playroute free for this week</span></li>
+      </ul>
+      <div class="plus-price"><strong>${escapeHtml(price)}</strong><span>Cancel anytime</span></div>${note}
+      <button type="button" class="plus-btn" onclick="plusStartSignup()">Continue</button>
+      <button type="button" class="plus-link" onclick="closePlusSheet()">Not now</button>`;
+  } else if(step==="email"){
+    title.textContent = "Sign in or create your account";
+    html = `${plusTestBadge()}<p class="plus-lede">We'll email you a 6-digit code. No password to remember.</p>
+      <form onsubmit="event.preventDefault();plusSendCode()">
+        <label class="plus-field"><span>Email</span><input id="plusEmailInput" type="email" autocomplete="email" inputmode="email" required value="${escapeHtml(plusEmail)}"></label>${note}
+        <button type="submit" class="plus-btn" id="plusSendBtn">Email me a code</button>
+      </form>
+      <p class="plus-note">You stay signed in on this device for up to a year.</p>`;
+    focusSel = "#plusEmailInput";
+  } else if(step==="code"){
+    title.textContent = "Check your email";
+    html = `${plusTestBadge()}<p class="plus-lede">We sent a code to <b>${escapeHtml(plusEmail)}</b>. You can also tap the link in that email.</p>
+      <form onsubmit="event.preventDefault();plusVerifyCode()">
+        <label class="plus-field"><span>6-digit code</span><input id="plusCodeInput" class="plus-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" required></label>${note}
+        <button type="submit" class="plus-btn" id="plusVerifyBtn">Verify</button>
+      </form>
+      <button type="button" class="plus-link" onclick="plusSendCode(true)">Send a new code</button>
+      <button type="button" class="plus-link" onclick="renderPlusStep('email')">Use a different email</button>`;
+    focusSel = "#plusCodeInput";
+  } else if(step==="checkout"){
+    title.textContent = "Start your membership";
+    const stripeToo = plusState && plusState.checkout==="mock_or_stripe";
+    html = `${plusTestBadge()}<p class="plus-lede">Signed in as <b>${escapeHtml((plusState&&plusState.email)||plusEmail)}</b>.</p>
+      <div class="plus-price"><strong>${escapeHtml(price)}</strong><span>Billed yearly · cancel anytime</span></div>${note}
+      <button type="button" class="plus-btn" id="plusPayBtn" onclick="plusCheckout('mock')">Continue to payment</button>
+      ${stripeToo?`<button type="button" class="plus-btn alt" onclick="plusCheckout('stripe')">Use Stripe test mode instead</button>`:""}
+      <p class="plus-note">${plusPreview() ? "Preview: this opens a test checkout. Nothing is charged." : "Payment is handled by Stripe. Playroute never sees your card."}</p>
+      <button type="button" class="plus-link" onclick="plusSignOut()">Sign out</button>`;
+  } else if(step==="welcome"){
+    title.textContent = "You're in";
+    html = `${plusTestBadge()}<p class="plus-lede">Welcome to Playroute Plus. Every upcoming event is now in your feed, and you'll stay signed in on this device.</p>${note}
+      <button type="button" class="plus-btn" onclick="plusSeeAhead()">See what's ahead</button>`;
+  } else if(step==="account"){
+    title.textContent = "Your membership";
+    const s = plusState || {};
+    const status = s.plus ? "Active" : (s.status ? s.status.replace(/_/g," ") : "Not a member");
+    html = `${plusTestBadge()}<div class="plus-status">
+        <div><span>Account</span><b>${escapeHtml(s.email || (plusPreview()==="plus"?"Preview member":"Signed out"))}</b></div>
+        <div><span>Status</span><b>${escapeHtml(status)}</b></div>
+        ${s.renews?`<div><span>Renews</span><b>${escapeHtml(plusFmtDay(s.renews))}</b></div>`:""}
+      </div>${note}
+      ${plusPreview()==="plus" ? `<p class="plus-note">This is the member preview. Use “Real sign-up” in the preview bar to test billing.</p>`
+        : s.plus ? `<button type="button" class="plus-btn alt" onclick="plusManage()">Manage billing</button>`
+        : `<button type="button" class="plus-btn" onclick="renderPlusStep('${s.signed_in?"checkout":"pitch"}')">Join Plus</button>`}
+      ${s.signed_in && plusPreview()!=="plus" ? `<button type="button" class="plus-link" onclick="plusSignOut()">Sign out of this device</button>` : ""}`;
+  }
+  body.innerHTML = html;
+  const target = focusSel ? body.querySelector(focusSel) : title;
+  setTimeout(()=>{ try{ target && target.focus(); }catch(e){} }, 60);
+  if(msg) plusSay(msg);
+}
+function plusStartSignup(){
+  plusGa("plus_signup_start");
+  if(plusPreview()==="free" || !(plusState && plusState.signed_in)) renderPlusStep("email");
+  else renderPlusStep("checkout");
+}
+async function plusPost(path, payload){
+  const r = await fetch(`${API_BASE}${path}${plusApiQS()}`, {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload||{})});
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error || "Something went wrong. Try again.");
+  return data;
+}
+async function plusSendCode(resend){
+  const input = document.getElementById("plusEmailInput");
+  if(input) plusEmail = input.value.trim();
+  const btn = document.getElementById("plusSendBtn"); if(btn) btn.disabled = true;
+  try{
+    await plusPost("/api/plus/login", {email:plusEmail});
+    plusGa("plus_code_sent",{resend:!!resend});
+    renderPlusStep("code", resend ? "New code sent." : null);
+  }catch(err){ renderPlusStep(resend?"code":"email", err.message, true); }
+}
+async function plusVerifyCode(){
+  const code = (document.getElementById("plusCodeInput")||{}).value || "";
+  const btn = document.getElementById("plusVerifyBtn"); if(btn) btn.disabled = true;
+  try{
+    plusState = await plusPost("/api/plus/verify", {email:plusEmail, code});
+    plusGa("plus_signed_in");
+    if(plusState.plus){ await plusRefreshFeed(); renderPlusStep("account","You're already a member. Welcome back."); }
+    else renderPlusStep("checkout");
+  }catch(err){ renderPlusStep("code", err.message, true); }
+}
+async function plusCheckout(kind){
+  const btn = document.getElementById("plusPayBtn"); if(btn) btn.disabled = true;
+  try{
+    const d = await plusPost("/api/plus/checkout", {kind});
+    plusGa("plus_checkout_start",{kind:d.kind||kind});
+    location.href = d.url;
+  }catch(err){ renderPlusStep(/sign in/i.test(err.message)?"email":"checkout", err.message, true); }
+}
+async function plusManage(){
+  try{ const d = await plusPost("/api/plus/portal"); plusGa("plus_manage"); location.href = d.url; }
+  catch(err){ renderPlusStep("account", err.message, true); }
+}
+async function plusSignOut(){
+  try{ await plusPost("/api/plus/logout"); }catch(e){}
+  plusState = {plus:false, signed_in:false, price:(plusState&&plusState.price)||"$20/year"};
+  plusGa("plus_signed_out");
+  closePlusSheet();
+  plusRefreshFeed();
+}
+// Re-fetch events after signing in or out (not loadData: no second pageview beacon).
+async function plusRefreshFeed(){
+  try{
+    const r = await fetch(`${API_BASE}/api/events${eventsQuery()}`);
+    if(r.ok){ events = await r.json(); readPlusLockedHeaders(r); }
+  }catch(e){}
+  await loadPlus();
+  renderAll();
+}
+function plusSeeAhead(){
+  closePlusSheet();
+  activeWhen = "all"; saveFilterPrefs(); renderAll();
+  const feed = document.getElementById("weekFeed"); if(feed) feed.scrollIntoView({behavior:"smooth", block:"start"});
+}
+// Returning from email link, checkout or billing: ?plus=signed-in|welcome|canceled|already|account|signin
+function handlePlusReturn(){
+  if(!plusGateOn()) return;
+  const params = new URLSearchParams(location.search);
+  const r = params.get("plus"); if(!r) return;
+  params.delete("plus");
+  const qs = params.toString();
+  history.replaceState(null, "", location.pathname + (qs ? "?"+qs : "") + location.hash);
+  if(r==="welcome"){ plusGa("plus_purchase"); openPlusSheet(plusIsMember()?"welcome":"account","return"); if(!plusIsMember()) renderPlusStep("account","Payment is still confirming. Pull to refresh in a minute.",false); }
+  else if(r==="canceled") { openPlusSheet("checkout","return"); renderPlusStep("checkout","Checkout canceled. You weren't charged."); }
+  else if(r==="signed-in") openPlusSheet(plusIsMember()?"account":"checkout","return");
+  else if(r==="signin") openPlusSheet("email","return");
+  else openPlusSheet("account","return");
+}
+// Slim bar shown only in a preview: switch views, or exit.
+function renderPlusPreviewBar(){
+  const p = plusPreview(); if(!p || document.getElementById("plusBar")) return;
+  const link = (v)=>{ const q = new URLSearchParams(location.search); q.delete("plus"); if(v) q.set("ff_plus",v); else q.delete("ff_plus"); const s = q.toString(); return location.pathname + (s?"?"+s:""); };
+  const bar = document.createElement("nav");
+  bar.id = "plusBar"; bar.className = "plus-bar"; bar.setAttribute("aria-label","Plus preview");
+  bar.innerHTML = `<b>Plus preview</b>
+    <a href="${link("free")}" aria-current="${p==="free"}">Free tier</a>
+    <a href="${link("plus")}" aria-current="${p==="plus"}">Member</a>
+    <a href="${link("1")}" aria-current="${p==="1"}">Real sign-up</a>
+    ${p==="1"?`<a href="#" onclick="event.preventDefault();openPlusSheet(null,'preview_bar')">Account</a>`:""}
+    <a class="plus-bar-exit" href="${link(null)}">Exit</a>`;
+  document.body.insertBefore(bar, document.body.firstChild);
+}
+
 // Playroute's Picks (paid partner placements). OFF for everyone until this
 // is true; the server has a matching PICKS_PUBLIC flag for /api/picks and
 // the newsletter. ?ff_picks=<preview token> shows only that partner's Pick
@@ -3345,7 +3688,12 @@ function init(){
   document.getElementById("holidayLabel").hidden = !showHoliday;
   document.getElementById("holidayFilters").hidden = !showHoliday;
   if(showHoliday) renderChips("holidayFilters",[{id:"all",label:"Everything"},{id:"holiday",label:"🎅 Santa & holiday fun"}],activeHoliday?"holiday":"all",(v)=>{ga('filter_change',{filter_type:'holiday',filter_value:v});activeHoliday=v==="holiday";saveFilterPrefs();renderAll();});
-  renderChips("whenFilters",dateRangeOptions(),activeWhen,(v)=>{ga('filter_change',{filter_type:'when',filter_value:v});activeWhen=v;saveFilterPrefs();renderAll();});
+  renderChips("whenFilters",dateRangeOptions(),activeWhen,(v)=>{ga('filter_change',{filter_type:'when',filter_value:v});activeWhen=v;saveFilterPrefs();renderAll();if(plusRangeLocked(v)) openPlusSheet('pitch','when_chip');});
+  // Plus gate: mark the ranges that reach past the free week.
+  if(plusGateOn() && !plusIsMember()) document.querySelectorAll("#whenFilters .chip").forEach((chip,i)=>{
+    const o = dateRangeOptions()[i];
+    if(o && plusRangeLocked(o.id)){ const m = document.createElement("span"); m.className = "plus-chip-mark"; m.textContent = "✦"; m.setAttribute("aria-label","Plus"); chip.appendChild(m); }
+  });
   renderChips("cityFilters",cityOptions(),activeCities,(v)=>{ga('filter_change',{filter_type:'city',filter_value:v,selected:!activeCities.has(v)});toggleFilterValue(activeCities,v);saveFilterPrefs();renderAll();});
   renderChips("ageFilters",ageOptions(),activeAges,(v)=>{ga('filter_change',{filter_type:'age',filter_value:v,selected:!activeAges.has(v)});toggleFilterValue(activeAges,v);saveFilterPrefs();renderAll();});
   renderChips("catFilters",catOptions(),activeCats,(v)=>{ga('filter_change',{filter_type:'cat',filter_value:v,selected:!activeCats.has(v)});toggleFilterValue(activeCats,v);saveFilterPrefs();renderAll();});

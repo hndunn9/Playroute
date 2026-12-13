@@ -20,6 +20,7 @@ import { FIT4MOM_URL, parseFit4momBlocks, mapFit4momEvent } from "./fit4mom.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
 import { renderCardPng } from "./og-render.js";
+import { PLUS_FREE_DAYS, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook } from "./plus.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
 const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
@@ -4475,7 +4476,46 @@ async function fetchAndScanBroomfieldLibrary(env) {
 }
 SOURCE_RUNNERS.broomfield_library = async (env) => fetchAndScanBroomfieldLibrary(env);
 
+// Playroute Plus gate (src/plus.js). Off (and in the ?ff_plus=plus preview)
+// this is the plain list. Gated, the free list stops after PLUS_FREE_DAYS and
+// two headers say what's past it, so the response stays one public,
+// edge-cacheable copy for everyone; members fetch the rest from
+// /api/plus/events (private, never cached). ?event=<id> keeps one shared
+// event in the free list so a shared link always opens.
 async function handleEvents(env, url) {
+  const mode = plusMode(url);
+  const { list, irregular } = await computeEventList(env, url, gateOn(mode) ? 90 : null);
+  if (!gateOn(mode) || mode === "preview-plus") {
+    return Response.json([...list, ...irregular], {
+      headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=180" }
+    });
+  }
+  const { free, locked } = splitFreeWindow(list, new Date(), occurrenceWithinDays, PLUS_FREE_DAYS, url.searchParams.get("event"));
+  return Response.json([...free, ...irregular], {
+    headers: {
+      ...CORS_HEADERS, "Cache-Control": "public, max-age=180",
+      "Access-Control-Expose-Headers": "X-Plus-Locked, X-Plus-Locked-From",
+      "X-Plus-Locked": String(locked.length),
+      "X-Plus-Locked-From": locked[0]?.occurrence || ""
+    }
+  });
+}
+
+// Members only: the events past the free window, same shape as /api/events.
+async function handlePlusEvents(request, env, url) {
+  const mode = plusMode(url);
+  const priv = { "Cache-Control": "private, no-store" };
+  if (!gateOn(mode)) return Response.json({ error: "Not available" }, { status: 404, headers: priv });
+  const sess = mode === "preview-plus" ? null : await getPlusSession(request, env);
+  if (!entitlementActive(sess, { mode, tester: isTester(env, sess?.email) })) {
+    return Response.json({ error: "Plus membership required" }, { status: 403, headers: priv });
+  }
+  const { list } = await computeEventList(env, url, 90);
+  const { locked } = splitFreeWindow(list, new Date(), occurrenceWithinDays, PLUS_FREE_DAYS);
+  return Response.json(locked, { headers: sess?.setCookie ? { ...priv, "Set-Cookie": sess.setCookie } : priv });
+}
+
+async function computeEventList(env, url, forceDays = null) {
   const city = url.searchParams.get("city");
   const category = url.searchParams.get("category");
   const cost = url.searchParams.get("cost");
@@ -4490,7 +4530,7 @@ async function handleEvents(env, url) {
   // since occurrence is computed as next-from-now). A `days` param lets a
   // future "browse further ahead" UI feature request a wider window
   // explicitly; the default keeps the common case small.
-  const forwardDays = Math.min(Math.max(parseInt(url.searchParams.get("days")) || 90, 7), 365);
+  const forwardDays = forceDays || Math.min(Math.max(parseInt(url.searchParams.get("days")) || 90, 7), 365);
   const conditions = [
     `(recurrence != 'dated' OR (event_date >= date('now','-1 day') AND event_date <= date('now', ?)))`
   ];
@@ -4549,15 +4589,10 @@ async function handleEvents(env, url) {
     });
   }
   withOccurrence.sort((a, b) => new Date(a.occurrence) - new Date(b.occurrence));
-  // Short cache window (not the shared json() helper's headers, which are
-  // used by many endpoints with different freshness needs) -- lets a quick
-  // repeat refresh (exactly what someone frustrated by a slow load tends to
-  // do) hit the browser's HTTP cache instead of re-downloading the full
-  // payload from scratch every time. 3 minutes balances that against still
-  // picking up admin-approved changes reasonably promptly.
-  return Response.json([...withOccurrence, ...irregular], {
-    headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=180" }
-  });
+  // Callers send a 3-minute public cache header (see handleEvents): a quick
+  // repeat refresh hits the browser cache, and admin-approved changes still
+  // show up reasonably promptly.
+  return { list: withOccurrence, irregular };
 }
 
 async function handlePlaygrounds(env, url) {
@@ -7835,6 +7870,18 @@ const worker = {
     }
     try {
       if (url.pathname === "/api/events") return await handleEvents(env, url);
+      // Playroute Plus (src/plus.js). Gated by PLUS_PUBLIC or a ?ff_plus= preview.
+      if (url.pathname === "/api/plus/events" && request.method === "GET") return await handlePlusEvents(request, env, url);
+      if (url.pathname === "/api/plus/me" && request.method === "GET") return await handlePlusMe(request, env, url);
+      if (url.pathname === "/api/plus/login" && request.method === "POST") return await handlePlusLogin(request, env, url, sendDigestEmail);
+      if (url.pathname === "/api/plus/verify" && request.method === "POST") return await handlePlusVerify(request, env, url);
+      if (url.pathname === "/api/plus/logout" && request.method === "POST") return await handlePlusLogout(request, env, url);
+      if (url.pathname === "/api/plus/checkout" && request.method === "POST") return await handlePlusCheckout(request, env, url);
+      if (url.pathname === "/api/plus/portal" && request.method === "POST") return await handlePlusPortal(request, env, url);
+      if (url.pathname === "/api/stripe-webhook" && request.method === "POST") return await handleStripeWebhook(request, env);
+      if (url.pathname === "/plus/magic") return await handlePlusMagic(request, env, url);
+      if (url.pathname === "/plus/mock-checkout") return await handleMockCheckout(request, env, url);
+      if (url.pathname === "/plus/mock-billing") return await handleMockBilling(request, env, url);
       if (url.pathname === "/api/playgrounds") return await handlePlaygrounds(env, url);
       if (url.pathname === "/api/hikes") return await handleHikes(env, url);
       if (url.pathname === "/api/sources") return await handleSources(env);
