@@ -773,39 +773,34 @@ main{
 .plus-bar a[aria-current="true"]{background:var(--on-dark);color:var(--hero-plate);border-color:var(--on-dark);}
 .plus-bar .plus-bar-exit{margin-left:auto;border-color:transparent;text-decoration:underline;}
 .plus-chip-mark{margin-left:4px;color:var(--gold);font-weight:700;}
-.plus-sheet .drawer-body{padding-bottom:28px;}
-.plus-kicker{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--gold);margin:0 0 4px;}
-.plus-lede{font-size:14px;line-height:1.5;color:var(--ink-soft);margin:0 0 14px;}
-.plus-perks{list-style:none;padding:0;margin:0 0 16px;}
-.plus-perks li{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;color:var(--ink);padding:7px 0;border-bottom:1px solid var(--fog);}
-.plus-perks li:last-child{border-bottom:0;}
-.plus-perks .tick{flex-shrink:0;color:var(--sky);font-weight:700;}
-.plus-price{display:flex;align-items:baseline;gap:8px;margin:0 0 12px;color:var(--ink);}
-.plus-price strong{font-family:'Playfair Display',serif;font-size:26px;}
-.plus-price span{font-size:13px;color:var(--ink-soft);}
-.plus-field{display:block;margin:0 0 12px;}
-.plus-field span{display:block;font-size:13px;font-weight:600;color:var(--ink);margin-bottom:6px;}
-.plus-field input{
-  width:100%;box-sizing:border-box;min-height:48px;padding:10px 14px;font-size:16px;
-  border:1px solid var(--fog);border-radius:var(--radius-sm);background:var(--cream);color:var(--ink);
-}
-.plus-field input:focus-visible,.plus-btn:focus-visible,.plus-link:focus-visible,.plus-bar a:focus-visible{outline:3px solid var(--clay);outline-offset:2px;}
-.plus-code{letter-spacing:.4em;font-variant-numeric:tabular-nums;text-align:center;}
-.plus-btn{
-  display:block;width:100%;min-height:48px;border-radius:100px;border:1px solid var(--sky);
-  background:var(--sky);color:var(--on-fill);font-size:15px;font-weight:600;cursor:pointer;margin:6px 0;
-}
-.plus-btn.alt{background:transparent;color:var(--sky);}
-.plus-btn[disabled]{opacity:.6;cursor:wait;}
-.plus-link{background:none;border:0;padding:10px 2px;min-height:44px;color:var(--sky);font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:underline;}
-.plus-msg{font-size:13px;line-height:1.45;color:var(--ink-soft);margin:6px 0 10px;}
-.plus-msg.err{color:var(--ember);font-weight:600;}
-.plus-note{font-size:12px;line-height:1.45;color:var(--ink-soft);margin:10px 0 0;}
-.plus-test{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;background:var(--gold);color:var(--on-fill);border-radius:100px;padding:3px 9px;margin-bottom:10px;}
-.plus-status{background:var(--parchment);border:1px solid var(--fog);border-radius:var(--radius-md);padding:12px 14px;margin:0 0 12px;font-size:13.5px;color:var(--ink);}
-.plus-status div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;}
+/* Sheet body borrows the weekly-email card (.nl-nudge): round sky mark,
+   Playfair title, ink-soft line, inline field + button, small fine print. */
+.plus-sheet .drawer-body{padding:16px 18px 24px;font-family:'DM Sans',sans-serif;}
+.plus-sheet .drawer-title:focus{outline:none;}
+.plus-row{display:flex;align-items:flex-start;gap:12px;}
+.plus-mark{flex-shrink:0;width:36px;height:36px;border-radius:50%;background:var(--parchment);border:1px solid var(--fog);color:var(--sky);display:flex;align-items:center;justify-content:center;}
+.plus-body{flex:1;min-width:0;}
+.plus-text{font-size:13.5px;line-height:1.5;color:var(--ink-soft);margin:0;}
+.plus-text b{color:var(--ink);font-weight:600;}
+.plus-ahead{list-style:none;margin:14px 0 0;padding:0;border-top:1px solid var(--fog);}
+.plus-ahead li{display:flex;gap:10px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--fog);font-size:13px;line-height:1.35;color:var(--ink);}
+.plus-ahead .when{flex-shrink:0;width:78px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sky);}
+.plus-ahead .more{color:var(--ink-soft);}
+.plus-form{display:flex;gap:8px;margin-top:16px;}
+.plus-form input{flex:1;min-width:0;height:42px;padding:0 12px;border-radius:10px;border:1px solid var(--fog);background:var(--cream);color:var(--ink);font:inherit;font-size:16px;}
+.plus-form input.plus-code{letter-spacing:.3em;font-variant-numeric:tabular-nums;}
+.plus-form button,.plus-go{flex-shrink:0;height:42px;font:inherit;font-size:14px;font-weight:600;padding:0 16px;border-radius:10px;border:0;background:var(--sky);color:var(--on-fill);cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.plus-go{width:100%;margin-top:16px;}
+.plus-form button[disabled],.plus-go[disabled]{opacity:.6;cursor:wait;}
+.plus-fine{font-size:11.5px;line-height:1.45;color:var(--ink-soft);margin:8px 0 0;}
+.plus-actions{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;}
+.plus-later{font:inherit;font-size:12.5px;font-weight:500;color:var(--ink-soft);background:none;border:0;padding:8px 0;min-height:36px;cursor:pointer;}
+.plus-msg{font-size:12.5px;line-height:1.45;color:var(--ink-soft);margin:8px 0 0;}
+.plus-msg.err{color:var(--ember);}
+.plus-status{margin:14px 0 0;border-top:1px solid var(--fog);}
+.plus-status div{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--fog);font-size:13px;color:var(--ink);}
 .plus-status span{color:var(--ink-soft);}
-.sp-card.plus-card .sp-label{color:var(--gold);}
+.plus-form input:focus-visible,.plus-form button:focus-visible,.plus-go:focus-visible,.plus-later:focus-visible,.plus-bar a:focus-visible{outline:2px solid var(--sky);outline-offset:2px;}
 
 /* ── PLAYROUTE'S PICKS (partner placements) — behind FEATURE_PICKS_ENABLED ── */
 .picks-section{margin-bottom:8px;}
@@ -3056,7 +3051,9 @@ function eventsQuery(){
 function readPlusLockedHeaders(res){
   if(!plusGateOn()) return;
   const n = Number(res.headers.get("X-Plus-Locked"));
-  plusLocked = Number.isFinite(n) && n > 0 ? {count:n, from:res.headers.get("X-Plus-Locked-From") || null} : null;
+  let sample = [];
+  try{ sample = JSON.parse(decodeURIComponent(res.headers.get("X-Plus-Locked-Sample") || "")) || []; }catch(e){}
+  plusLocked = Number.isFinite(n) && n > 0 ? {count:n, from:res.headers.get("X-Plus-Locked-From") || null, sample:Array.isArray(sample)?sample.slice(0,3):[]} : null;
 }
 // After the free list loads: who is this, and (members) the rest of the list.
 async function loadPlus(){
@@ -3100,10 +3097,10 @@ function buildPlusCard(){
   }
   if(!plusLocked) return null;
   const from = plusFmtDay(plusLocked.from);
-  const lead = activeSearch ? `Search covers the next ${PLUS_FREE_DAYS} days.` : "Planning ahead?";
-  card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
-    <div class="sp-text">${lead} <b>${plusLocked.count} more event${plusLocked.count===1?"":"s"}</b>${from?` from ${escapeHtml(from)} on`:""} are in Plus, ${escapeHtml((plusState&&plusState.price)||"$20/year")}.</div>
-    <button type="button" class="sp-btn" onclick="openPlusSheet('pitch','feed_card')">See what's ahead</button></div>`;
+  const lead = activeSearch ? `Search covers the next ${PLUS_FREE_DAYS} days. ` : "";
+  card.innerHTML = `<div class="sp-body"><div class="sp-label">Past this week</div>
+    <div class="sp-text">${lead}<b>${plusLocked.count} more event${plusLocked.count===1?" is":"s are"}</b> posted${from?` from ${escapeHtml(from)} on`:""}.</div>
+    <button type="button" class="sp-btn" onclick="openPlusSheet('pitch','feed_card')">See them with Plus</button></div>`;
   if(!buildPlusCard._seen){ buildPlusCard._seen = true; plusGa("plus_gate_view",{locked_count:plusLocked.count}); }
   return card;
 }
@@ -3137,73 +3134,76 @@ function plusKeydown(e){
   if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
   else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
 }
-function plusTestBadge(){ return (plusPreview() || (plusState && /mock/.test(plusState.checkout||""))) ? `<span class="plus-test">Preview · test checkout, no charge</span>` : ""; }
+// Preview-only fine print, kept to one quiet line at the bottom.
+function plusPreviewLine(){ return plusPreview() ? `<p class="plus-fine">Preview. Checkout is a test, and nothing is charged.</p>` : ""; }
+const PLUS_MARK_CAL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>';
+const PLUS_MARK_MAIL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>';
+function plusRow(mark, text){ return `<div class="plus-row"><div class="plus-mark" aria-hidden="true">${mark}</div><div class="plus-body"><p class="plus-text">${text}</p></div></div>`; }
+// A few real events past the free week (from the X-Plus-Locked-Sample header).
+function plusAheadList(){
+  const sample = (plusLocked && plusLocked.sample) || [];
+  if(!sample.length) return "";
+  const rest = plusLocked.count - sample.length;
+  return `<ul class="plus-ahead">${sample.map(e=>`<li><span class="when">${escapeHtml(e.d||"")}</span><span>${escapeHtml(e.t||"")}${e.c?` <span class="more">· ${escapeHtml(e.c)}</span>`:""}</span></li>`).join("")}
+    ${rest>0?`<li><span class="when"></span><span class="more">and ${rest} more</span></li>`:""}</ul>`;
+}
 function renderPlusStep(step, msg, isErr){
   const body = document.getElementById("plusSheetBody");
   const title = document.getElementById("plusSheetTitle");
-  const price = (plusState && plusState.price) || "$20/year";
   const note = msg ? `<p class="plus-msg${isErr?" err":""}" role="${isErr?"alert":"status"}">${escapeHtml(msg)}</p>` : "";
+  const terms = (plusState && plusState.terms) || "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.";
   let html = "", focusSel = null;
-  if(step==="pitch"){
-    title.textContent = "Plan further ahead with Plus";
-    const n = plusLocked ? plusLocked.count : null;
-    html = `${plusTestBadge()}<p class="plus-kicker">Playroute Plus</p>
-      <p class="plus-lede">Free shows the next ${PLUS_FREE_DAYS} days. Plus shows everything we know about${n?`, ${n} more events right now`:""}, so you can book camps, classes and weekends before they fill.</p>
-      <ul class="plus-perks">
-        <li><span class="tick" aria-hidden="true">✓</span><span>Every upcoming event, not just this week</span></li>
-        <li><span class="tick" aria-hidden="true">✓</span><span>Search and filters across all dates</span></li>
-        <li><span class="tick" aria-hidden="true">✓</span><span>Supports one local parent keeping Playroute free for this week</span></li>
-      </ul>
-      <div class="plus-price"><strong>${escapeHtml(price)}</strong><span>Cancel anytime</span></div>${note}
-      <button type="button" class="plus-btn" onclick="plusStartSignup()">Continue</button>
-      <button type="button" class="plus-link" onclick="closePlusSheet()">Not now</button>`;
-  } else if(step==="email"){
-    title.textContent = "Sign in or create your account";
-    html = `${plusTestBadge()}<p class="plus-lede">We'll email you a 6-digit code. No password to remember.</p>
-      <form onsubmit="event.preventDefault();plusSendCode()">
-        <label class="plus-field"><span>Email</span><input id="plusEmailInput" type="email" autocomplete="email" inputmode="email" required value="${escapeHtml(plusEmail)}"></label>${note}
-        <button type="submit" class="plus-btn" id="plusSendBtn">Email me a code</button>
-      </form>
-      <p class="plus-note">You stay signed in on this device for up to a year.</p>`;
-    focusSel = "#plusEmailInput";
+  const signedIn = plusState && plusState.signed_in && plusPreview()!=="free";
+  if(step==="pitch" || (step==="email" && !signedIn)){
+    // One step: what's past this week, then the email field right there.
+    title.textContent = "See past this week";
+    const n = plusLocked ? plusLocked.count : 0;
+    const from = plusLocked && plusLocked.from ? plusFmtDay(plusLocked.from) : "";
+    html = plusRow(PLUS_MARK_CAL, n
+        ? `The free calendar covers the next ${PLUS_FREE_DAYS} days. <b>${n} more events</b> are already posted${from?` from ${escapeHtml(from)} on`:""}. Plus opens them up for $20 a year.`
+        : `The free calendar covers the next ${PLUS_FREE_DAYS} days. Plus opens up everything after that for $20 a year.`)
+      + plusAheadList()
+      + `<form class="plus-form" onsubmit="event.preventDefault();plusSendCode()">
+          <input id="plusEmailInput" type="email" placeholder="you@email.com" aria-label="Email address" autocomplete="email" required value="${escapeHtml(plusEmail)}">
+          <button type="submit" id="plusSendBtn">Get started</button>
+        </form>${note}
+        <p class="plus-fine">We'll email a 6-digit code. No password.</p>
+        <div class="plus-actions"><button type="button" class="plus-later" onclick="closePlusSheet()">Not now</button></div>${plusPreviewLine()}`;
+    if(step==="email") focusSel = "#plusEmailInput";
   } else if(step==="code"){
     title.textContent = "Check your email";
-    html = `${plusTestBadge()}<p class="plus-lede">We sent a code to <b>${escapeHtml(plusEmail)}</b>. You can also tap the link in that email.</p>
-      <form onsubmit="event.preventDefault();plusVerifyCode()">
-        <label class="plus-field"><span>6-digit code</span><input id="plusCodeInput" class="plus-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" required></label>${note}
-        <button type="submit" class="plus-btn" id="plusVerifyBtn">Verify</button>
-      </form>
-      <button type="button" class="plus-link" onclick="plusSendCode(true)">Send a new code</button>
-      <button type="button" class="plus-link" onclick="renderPlusStep('email')">Use a different email</button>`;
+    html = plusRow(PLUS_MARK_MAIL, `We sent a 6-digit code to <b>${escapeHtml(plusEmail)}</b>. Tapping the link in that email works too.`)
+      + `<form class="plus-form" onsubmit="event.preventDefault();plusVerifyCode()">
+          <input id="plusCodeInput" class="plus-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="000000" aria-label="6-digit code" required>
+          <button type="submit" id="plusVerifyBtn">Verify</button>
+        </form>${note}
+        <div class="plus-actions"><button type="button" class="plus-later" onclick="plusSendCode(true)">Send a new code</button><button type="button" class="plus-later" onclick="renderPlusStep('pitch')">Use a different email</button></div>${plusPreviewLine()}`;
     focusSel = "#plusCodeInput";
   } else if(step==="checkout"){
-    title.textContent = "Start your membership";
+    title.textContent = "One last step";
     const stripeToo = plusState && plusState.checkout==="mock_or_stripe";
-    html = `${plusTestBadge()}<p class="plus-lede">Signed in as <b>${escapeHtml((plusState&&plusState.email)||plusEmail)}</b>.</p>
-      <div class="plus-price"><strong>${escapeHtml(price)}</strong><span>Billed yearly · cancel anytime</span></div>${note}
-      <button type="button" class="plus-btn" id="plusPayBtn" onclick="plusCheckout('mock')">Continue to payment</button>
-      ${stripeToo?`<button type="button" class="plus-btn alt" onclick="plusCheckout('stripe')">Use Stripe test mode instead</button>`:""}
-      <p class="plus-note">${escapeHtml((plusState && plusState.terms) || "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.")}</p>
-      <p class="plus-note">${plusPreview() ? "Preview: this opens a test checkout. Nothing is charged." : "Payment is handled by Stripe. Playroute never sees your card."}</p>
-      <button type="button" class="plus-link" onclick="plusSignOut()">Sign out</button>`;
+    html = plusRow(PLUS_MARK_CAL, `You're signed in as <b>${escapeHtml((plusState&&plusState.email)||plusEmail)}</b>. Plus is $20 a year.`)
+      + `${note}<button type="button" class="plus-go" id="plusPayBtn" onclick="plusCheckout('mock')">Continue to payment</button>
+        <p class="plus-fine">${escapeHtml(terms)}${plusPreview()?"":" Payment goes through Stripe, so Playroute never sees your card."}</p>
+        <div class="plus-actions">${stripeToo?`<button type="button" class="plus-later" onclick="plusCheckout('stripe')">Use Stripe test mode</button>`:""}<button type="button" class="plus-later" onclick="plusSignOut()">Sign out</button></div>${plusPreviewLine()}`;
   } else if(step==="welcome"){
-    title.textContent = "You're in";
-    html = `${plusTestBadge()}<p class="plus-lede">Welcome to Playroute Plus. Every upcoming event is now in your feed, and you'll stay signed in on this device.</p>${note}
-      <button type="button" class="plus-btn" onclick="plusSeeAhead()">See what's ahead</button>`;
+    title.textContent = "You're all set";
+    html = plusRow(PLUS_MARK_CAL, `Everything past this week is in your feed now. You'll stay signed in on this device.`)
+      + `${note}<button type="button" class="plus-go" onclick="plusSeeAhead()">Show me</button>${plusPreviewLine()}`;
   } else if(step==="account"){
-    title.textContent = "Your membership";
+    title.textContent = "Playroute Plus";
     const s = plusState || {};
     const status = s.plus ? "Active" : (s.status ? s.status.replace(/_/g," ") : "Not a member");
-    html = `${plusTestBadge()}<div class="plus-status">
+    html = `<div class="plus-status" style="margin-top:0">
         <div><span>Account</span><b>${escapeHtml(s.email || (plusPreview()==="plus"?"Preview member":"Signed out"))}</b></div>
         <div><span>Status</span><b>${escapeHtml(status)}</b></div>
         ${s.renews?`<div><span>${s.auto_renew===false?"Ends":"Renews"}</span><b>${escapeHtml(plusFmtDay(s.renews))}</b></div>`:""}
         ${s.plus?`<div><span>Auto-renewal</span><b>${s.auto_renew===false?"Off":"On"}</b></div>`:""}
       </div>${note}
-      ${plusPreview()==="plus" ? `<p class="plus-note">This is the member preview. Use “Real sign-up” in the preview bar to test billing.</p>`
-        : s.plus ? `<button type="button" class="plus-btn alt" onclick="plusManage()">Manage billing</button>`
-        : `<button type="button" class="plus-btn" onclick="renderPlusStep('${s.signed_in?"checkout":"pitch"}')">Join Plus</button>`}
-      ${s.signed_in && plusPreview()!=="plus" ? `<button type="button" class="plus-link" onclick="plusSignOut()">Sign out of this device</button>` : ""}`;
+      ${plusPreview()==="plus" ? `<p class="plus-fine">Member preview. Switch to Real sign-up in the bar above to try billing.</p>`
+        : s.plus ? `<button type="button" class="plus-go" onclick="plusManage()">Manage billing</button>`
+        : `<button type="button" class="plus-go" onclick="renderPlusStep('${s.signed_in?"checkout":"pitch"}')">Join Plus</button>`}
+      ${s.signed_in && plusPreview()!=="plus" ? `<div class="plus-actions"><button type="button" class="plus-later" onclick="plusSignOut()">Sign out of this device</button></div>` : ""}`;
   }
   body.innerHTML = html;
   const target = focusSel ? body.querySelector(focusSel) : title;
