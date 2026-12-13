@@ -20,6 +20,8 @@
 export const PLUS_PUBLIC = false;
 export const PLUS_FREE_DAYS = 7;
 export const PLUS_PRICE_LABEL = "$20/year";
+// Shown before purchase (Colorado requires the renewal terms up front).
+export const RENEWAL_TERMS = "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.";
 export const PLUS_COOKIE = "pr_sess";
 export const SESSION_DAYS = 400; // Chrome caps cookie lifetime at 400 days
 export const SESSION_RENEW_DAYS = 30; // re-extend at most once a month (one write)
@@ -153,8 +155,239 @@ export function subscriptionFields(sub) {
     status: sub.status === "incomplete_expired" || sub.status === "unpaid" ? "canceled" : sub.status,
     current_period_end: end ? new Date(end * 1000).toISOString() : null,
     stripe_subscription_id: sub.id,
-    customer: typeof sub.customer === "string" ? sub.customer : sub.customer?.id
+    customer: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
+    cancel_at_period_end: sub.cancel_at_period_end ? 1 : 0,
+    renewal_amount_cents: sub.items?.data?.[0]?.price?.unit_amount ?? null
   };
+}
+
+// ---------- Renewal notices ----------
+// Colorado (C.R.S. 6-1-732): for a yearly auto-renewal, a notice 25 to 40
+// days before each renewal, saying it renews, when, for how much, and how to
+// cancel online. We send it once the renewal is 38 days out (a couple of
+// days' margin for a missed cron), plus an extra courtesy reminder 7 days out.
+// A notice that couldn't go out in the window still sends (late is better
+// than never) and is flagged late in admin.
+export const PLUS_SITE = "https://playroute.co";
+export const NOTICE_WINDOW = { from: 25, to: 40, sendAt: 38 };
+export const REMINDER_DAYS = 7; // set to null to drop the courtesy reminder
+export const DEFAULT_PRICE_CENTS = 2000;
+
+export function daysUntil(iso, nowMs = Date.now()) {
+  return Math.ceil((parseDbTime(iso) - nowMs) / DAY_MS);
+}
+
+// Which notice (if any) is due for one membership. sent = Set of kinds
+// already sent for this period.
+export function noticeDue(daysLeft, sent) {
+  if (!(daysLeft >= 1)) return null;
+  if (!sent.has("annual_notice") && daysLeft <= NOTICE_WINDOW.sendAt) {
+    return { kind: "annual_notice", late: daysLeft < NOTICE_WINDOW.from };
+  }
+  if (REMINDER_DAYS && !sent.has("reminder_7") && sent.has("annual_notice") && daysLeft <= REMINDER_DAYS) {
+    return { kind: "reminder_7", late: false };
+  }
+  return null;
+}
+
+// Only real memberships get notices automatically; test/mock ones only for
+// PLUS_TEST_EMAILS (so you can watch the whole cycle on your own account).
+export function noticeEligible(row, env) {
+  if (!row || !["active", "trialing", "past_due"].includes(row.status)) return false;
+  if (row.cancel_at_period_end) return false;
+  return row.source === "stripe" || isTester(env, row.email);
+}
+
+export function fmtMoney(cents) {
+  return `$${(Number(cents ?? DEFAULT_PRICE_CENTS) / 100).toFixed(2)}`;
+}
+export function fmtLongDate(iso) {
+  const t = parseDbTime(iso);
+  return isNaN(t) ? "" : new Date(t).toLocaleDateString("en-US", { timeZone: "America/Denver", month: "long", day: "numeric", year: "numeric" });
+}
+
+export function renewalEmail({ kind, periodEnd, amountCents, cancelUrl, manageUrl }) {
+  const date = fmtLongDate(periodEnd);
+  const amount = fmtMoney(amountCents);
+  const subject = kind === "reminder_7"
+    ? `Reminder: Playroute Plus renews in 7 days (${date})`
+    : `Your Playroute Plus membership renews on ${date}`;
+  const lead = kind === "reminder_7" ? "A quick reminder:" : "A heads-up before your renewal:";
+  const text = `${lead} your Playroute Plus membership renews automatically on ${date} for ${amount} (one year), charged to the card on file.
+
+To keep Plus, you don't need to do anything.
+
+To turn off auto-renewal (one step, no sign-in), open:
+${cancelUrl}
+You'll keep Plus until ${date} and won't be charged again.
+
+Manage billing: ${manageUrl}
+Questions? Just reply to this email.
+
+Playroute, Boulder County`;
+  const html = `<div style="font-family:system-ui,sans-serif;max-width:460px;margin:0 auto;padding:16px;color:#1E2622;font-size:15px;line-height:1.5">
+<p>${lead} your <b>Playroute Plus</b> membership renews automatically on <b>${htmlEsc(date)}</b> for <b>${htmlEsc(amount)}</b> (one year), charged to the card on file.</p>
+<p>To keep Plus, you don't need to do anything.</p>
+<p><a href="${htmlEsc(cancelUrl)}" style="display:inline-block;padding:10px 18px;border:1px solid #46707E;border-radius:100px;color:#46707E;font-weight:600;text-decoration:none">Turn off auto-renewal</a></p>
+<p style="font-size:13px;color:#5B6560">One step, no sign-in. You'll keep Plus until ${htmlEsc(date)} and won't be charged again. <a href="${htmlEsc(manageUrl)}" style="color:#46707E">Manage billing</a>. Questions? Just reply.</p>
+<p style="font-size:12px;color:#5B6560">Playroute, Boulder County</p></div>`;
+  return { subject, text, html };
+}
+
+// Daily cron (and admin "Send due now"). One query over memberships ending in
+// the next 40 days with the notices already sent; one write + one email per
+// notice. force/userId/kind let admin send one on demand (testing).
+export async function runPlusRenewalNotices(env, sendEmail, { userId = null, kind = null, dryRun = false, nowMs = Date.now() } = {}) {
+  const { results } = await env.DB.prepare(
+    `SELECT e.user_id, u.email, e.status, e.source, e.current_period_end, e.cancel_at_period_end, e.renewal_amount_cents,
+            (SELECT group_concat(n.kind) FROM plus_renewal_notices n
+              WHERE n.user_id = e.user_id AND n.period_end = e.current_period_end) AS sent_kinds
+       FROM plus_entitlements e JOIN plus_users u ON u.id = e.user_id
+      WHERE e.current_period_end IS NOT NULL
+        AND ${userId ? "e.user_id = ?" : "e.current_period_end <= datetime('now', '+41 days') AND e.current_period_end > datetime('now')"}`
+  ).bind(...(userId ? [userId] : [])).all();
+  const out = [];
+  for (const r of results) {
+    const sent = new Set(String(r.sent_kinds || "").split(",").filter(Boolean));
+    const left = daysUntil(r.current_period_end, nowMs);
+    const due = userId && kind ? { kind, late: false } : (noticeEligible(r, env) ? noticeDue(left, sent) : null);
+    if (!due) continue;
+    const item = { user_id: r.user_id, email: r.email, kind: due.kind, late: due.late, days_left: left, period_end: r.current_period_end };
+    if (dryRun) { out.push(item); continue; }
+    const token = randomToken(24);
+    const ins = await env.DB.prepare(
+      `INSERT INTO plus_renewal_notices (user_id, period_end, kind, sent_at, days_left, late, cancel_token_hash)
+       VALUES (?, ?, ?, datetime('now'), ?, ?, ?)
+       ON CONFLICT(user_id, period_end, kind) DO UPDATE SET sent_at = excluded.sent_at, cancel_token_hash = excluded.cancel_token_hash`
+    ).bind(r.user_id, r.current_period_end, due.kind, left, due.late ? 1 : 0, await sha256Hex(token)).run();
+    if (!ins.meta?.changes) continue;
+    const mail = renewalEmail({
+      kind: due.kind, periodEnd: r.current_period_end, amountCents: r.renewal_amount_cents,
+      cancelUrl: `${PLUS_SITE}/plus/cancel?t=${encodeURIComponent(token)}`,
+      manageUrl: `${PLUS_SITE}/?plus=account`
+    });
+    try {
+      await sendEmail(env, r.email, mail.html, mail.text, mail.subject);
+      out.push({ ...item, sent: true });
+    } catch (err) {
+      // Undo the record so tomorrow's run retries.
+      await env.DB.prepare(`DELETE FROM plus_renewal_notices WHERE user_id = ? AND period_end = ? AND kind = ?`).bind(r.user_id, r.current_period_end, due.kind).run();
+      out.push({ ...item, sent: false, error: String(err.message || err) });
+    }
+  }
+  return out;
+}
+
+async function setAutoRenew(env, userId, on, ent) {
+  if (ent.source !== "mock" && ent.stripe_subscription_id && env.STRIPE_SECRET_KEY) {
+    await stripeApi(env, `subscriptions/${encodeURIComponent(ent.stripe_subscription_id)}`, { cancel_at_period_end: on ? "false" : "true" });
+  }
+  await env.DB.prepare(`UPDATE plus_entitlements SET cancel_at_period_end = ?, updated_at = datetime('now') WHERE user_id = ?`).bind(on ? 0 : 1, userId).run();
+}
+
+// One-step "turn off auto-renewal" from the notice email (no sign-in). The
+// link works until that period ends. GET shows the button, POST does it.
+export async function handlePlusCancelLink(request, env, url) {
+  const t = url.searchParams.get("t") || "";
+  const row = t ? await env.DB.prepare(
+    `SELECT n.user_id, e.status, e.source, e.current_period_end, e.cancel_at_period_end, e.stripe_subscription_id
+       FROM plus_renewal_notices n JOIN plus_entitlements e ON e.user_id = n.user_id AND e.current_period_end = n.period_end
+      WHERE n.cancel_token_hash = ? AND n.period_end > datetime('now')`
+  ).bind(await sha256Hex(t)).first() : null;
+  if (!row) {
+    return page("Link expired", `<h1>This link has expired</h1><p>Sign in to Playroute and open your membership to manage billing.</p><a class="btn" href="/?plus=account">Open Playroute</a>`, 400);
+  }
+  const date = fmtLongDate(row.current_period_end);
+  if (request.method === "POST" && !row.cancel_at_period_end) {
+    try { await setAutoRenew(env, row.user_id, false, row); }
+    catch (err) { return page("Something went wrong", `<h1>That didn't go through</h1><p class="err">${htmlEsc(err.message)}</p><p>Reply to the renewal email and we'll turn it off for you.</p>`, 502); }
+    return page("Auto-renewal is off", `<h1>Auto-renewal is off</h1><p>You won't be charged again. You keep Playroute Plus until <b>${htmlEsc(date)}</b>.</p><a class="btn alt" href="/?plus=account">Back to Playroute</a>`);
+  }
+  if (row.cancel_at_period_end) {
+    return page("Auto-renewal is off", `<h1>Auto-renewal is already off</h1><p>You keep Playroute Plus until <b>${htmlEsc(date)}</b> and won't be charged again.</p><a class="btn alt" href="/?plus=account">Back to Playroute</a>`);
+  }
+  return page("Turn off auto-renewal", `<h1>Turn off auto-renewal?</h1>
+<p>Your Playroute Plus membership is set to renew on <b>${htmlEsc(date)}</b>. If you turn this off, you keep Plus until then and won't be charged again.</p>
+<form method="post"><button type="submit">Turn off auto-renewal</button></form><a class="btn alt" href="/">Keep my membership</a>`);
+}
+
+// ---------- Admin: renewals ----------
+// Member emails, so this needs the ADMIN_TOKEN secret (sent as X-Admin-Token).
+// The rest of /api/admin has no auth in code; don't copy that here.
+export function adminAuthorized(request, env) {
+  const want = env.ADMIN_TOKEN || "";
+  const got = request.headers.get("X-Admin-Token") || "";
+  if (!want || got.length !== want.length) return false;
+  let d = 0;
+  for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return d === 0;
+}
+
+export function summarizeMemberships(rows, nowMs = Date.now()) {
+  const s = { active: 0, active_test: 0, auto_renew_off: 0, past_due: 0, renewing_30: 0, renewing_30_cents: 0, notices_due: 0, notices_late: 0 };
+  for (const r of rows) {
+    const live = r.source === "stripe";
+    const on = ["active", "trialing", "past_due"].includes(r.status);
+    if (on) live ? s.active++ : s.active_test++;
+    if (r.status === "past_due") s.past_due++;
+    if (on && r.cancel_at_period_end) s.auto_renew_off++;
+    const left = daysUntil(r.current_period_end, nowMs);
+    if (on && live && !r.cancel_at_period_end && left >= 0 && left <= 30) {
+      s.renewing_30++; s.renewing_30_cents += Number(r.renewal_amount_cents ?? DEFAULT_PRICE_CENTS);
+    }
+    if (r.notice_state === "due") s.notices_due++;
+    if (r.notice_state === "late") s.notices_late++;
+  }
+  return s;
+}
+
+export async function handleAdminPlusRenewals(request, env, url, sendEmail) {
+  if (!env.ADMIN_TOKEN) return pj({ error: "Set the ADMIN_TOKEN Worker secret to view memberships." }, 503);
+  if (!adminAuthorized(request, env)) return pj({ error: "Admin key required" }, 401);
+  if (request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    if (body.action === "send_due") return pj({ results: await runPlusRenewalNotices(env, sendEmail) });
+    if (body.action === "send_one" && body.user_id) {
+      const kind = body.kind === "reminder_7" ? "reminder_7" : "annual_notice";
+      return pj({ results: await runPlusRenewalNotices(env, sendEmail, { userId: Number(body.user_id), kind }) });
+    }
+    // Test memberships only: move the renewal date so the notices can be tried now.
+    if (body.action === "simulate_renewal" && body.user_id) {
+      const days = Math.min(Math.max(Number(body.days) || 30, 1), 365);
+      const r = await env.DB.prepare(
+        `UPDATE plus_entitlements SET current_period_end = datetime('now', ?), cancel_at_period_end = 0, status = 'active', updated_at = datetime('now')
+          WHERE user_id = ? AND source IN ('mock','stripe_test')`
+      ).bind(`+${days} days`, Number(body.user_id)).run();
+      return pj({ ok: !!r.meta?.changes, note: r.meta?.changes ? null : "Only test memberships can be moved." });
+    }
+    return pj({ error: "Unknown action" }, 400);
+  }
+  const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 60, 1), 400);
+  const { results } = await env.DB.prepare(
+    `SELECT e.user_id, u.email, e.status, e.source, e.current_period_end, e.cancel_at_period_end, e.renewal_amount_cents, e.updated_at,
+            (SELECT group_concat(n.kind || '@' || n.sent_at || '@' || n.late, '|') FROM plus_renewal_notices n
+              WHERE n.user_id = e.user_id AND n.period_end = e.current_period_end) AS notices
+       FROM plus_entitlements e JOIN plus_users u ON u.id = e.user_id
+      ORDER BY e.current_period_end`
+  ).all();
+  const now = Date.now();
+  const rows = results.map((r) => {
+    const notices = Object.fromEntries(String(r.notices || "").split("|").filter(Boolean).map((x) => {
+      const [kind, sent_at, late] = x.split("@"); return [kind, { sent_at, late: late === "1" }];
+    }));
+    const left = daysUntil(r.current_period_end, now);
+    const eligible = noticeEligible(r, env);
+    const due = eligible ? noticeDue(left, new Set(Object.keys(notices))) : null;
+    const notice_state = !eligible ? "n/a" : notices.annual_notice ? "sent" : due ? (due.late ? "late" : "due") : left > NOTICE_WINDOW.to ? "scheduled" : "n/a";
+    const notice_on = r.current_period_end ? new Date(parseDbTime(r.current_period_end) - NOTICE_WINDOW.sendAt * DAY_MS).toISOString() : null;
+    return { ...r, notices, days_left: left, notice_state, notice_on };
+  });
+  return pj({
+    summary: summarizeMemberships(rows, now),
+    window: NOTICE_WINDOW, reminder_days: REMINDER_DAYS,
+    upcoming: rows.filter((r) => r.days_left >= -7 && r.days_left <= days),
+    total: rows.length
+  });
 }
 
 // ---------- Responses ----------
@@ -197,7 +430,7 @@ export async function getPlusSession(request, env) {
   const hash = await sha256Hex(token);
   const row = await env.DB.prepare(
     `SELECT s.token_hash, s.user_id, s.renewed_at, u.email, u.stripe_customer_id,
-            e.status, e.source, e.current_period_end
+            e.status, e.source, e.current_period_end, e.cancel_at_period_end, e.stripe_subscription_id
        FROM plus_sessions s JOIN plus_users u ON u.id = s.user_id
        LEFT JOIN plus_entitlements e ON e.user_id = s.user_id
       WHERE s.token_hash = ? AND s.expires_at > datetime('now')`
@@ -238,6 +471,8 @@ function mePayload(mode, sess, env) {
     plus,
     status: mode === "preview-plus" ? "active" : sess?.status || null,
     renews: mode === "preview-plus" ? null : sess?.current_period_end || null,
+    auto_renew: mode === "preview-plus" ? true : !sess?.cancel_at_period_end,
+    terms: RENEWAL_TERMS,
     source: sess?.source || null,
     checkout
   };
@@ -303,7 +538,7 @@ export async function handlePlusVerify(request, env, url) {
   }
   const user = await consumeLogin(env, row);
   const cookie = await createSession(env, user.id, request);
-  const ent = await env.DB.prepare(`SELECT status, source, current_period_end FROM plus_entitlements WHERE user_id = ?`).bind(user.id).first();
+  const ent = await env.DB.prepare(`SELECT status, source, current_period_end, cancel_at_period_end FROM plus_entitlements WHERE user_id = ?`).bind(user.id).first();
   return pj(mePayload(mode, { ...user, ...(ent || {}) }, env), 200, { "Set-Cookie": cookie });
 }
 
@@ -406,6 +641,7 @@ export async function handleMockCheckout(request, env, url) {
   return page("Test checkout", `<span class="test">Test checkout · no charge</span>
 <h1>Playroute Plus</h1><p>This page stands in for Stripe Checkout while Plus is in preview. No card is collected.</p>
 <div class="card"><div class="row"><span>Plus, billed yearly</span><b>${PLUS_PRICE_LABEL}</b></div><div class="row"><span>Account</span><span>${htmlEsc(sess.email)}</span></div></div>
+<p>${RENEWAL_TERMS}</p>
 ${note}<form method="post">
 <button name="action" value="pay">Complete test purchase</button>
 <button class="alt" name="action" value="decline">Simulate a declined card</button>
@@ -433,16 +669,23 @@ export async function handleMockBilling(request, env, url) {
   const qs = returnQS(mode);
   if (request.method === "POST") {
     const action = (await request.formData()).get("action");
-    if (action === "cancel") await grantMock(env, sess.user_id, "canceled");
-    if (action === "renew") await grantMock(env, sess.user_id, "active");
+    if (action === "autorenew_off") await setAutoRenew(env, sess.user_id, false, sess);
+    if (action === "autorenew_on") await setAutoRenew(env, sess.user_id, true, sess);
+    if (action === "end_now") await grantMock(env, sess.user_id, "canceled");
+    if (action === "restart") { await grantMock(env, sess.user_id, "active"); await setAutoRenew(env, sess.user_id, true, sess); }
     return redirect(`/?${qs}plus=account`);
   }
   const active = sess.status === "active";
+  const renewOn = active && !sess.cancel_at_period_end;
   return page("Test billing", `<span class="test">Test billing · no charge</span>
 <h1>Your membership</h1><div class="card"><div class="row"><span>Status</span><b>${active ? "Active" : htmlEsc(sess.status || "None")}</b></div>
-<div class="row"><span>Renews</span><span>${sess.current_period_end ? htmlEsc(sess.current_period_end.slice(0, 10)) : "n/a"}</span></div>
+<div class="row"><span>${renewOn ? "Renews" : "Ends"}</span><span>${sess.current_period_end ? htmlEsc(fmtLongDate(sess.current_period_end)) : "n/a"}</span></div>
+<div class="row"><span>Auto-renewal</span><span>${renewOn ? "On" : "Off"}</span></div>
 <div class="row"><span>Account</span><span>${htmlEsc(sess.email)}</span></div></div>
-<form method="post">${active ? `<button class="alt" name="action" value="cancel">Cancel test membership</button>` : `<button name="action" value="renew">Restart test membership</button>`}</form>
+<form method="post">${!active ? `<button name="action" value="restart">Restart test membership</button>`
+  : renewOn ? `<button class="alt" name="action" value="autorenew_off">Turn off auto-renewal</button>`
+  : `<button name="action" value="autorenew_on">Turn auto-renewal back on</button>`}
+${active ? `<button class="alt" name="action" value="end_now">End test membership now</button>` : ""}</form>
 <a class="btn alt" href="/?${qs}plus=account">Back to Playroute</a>`);
 }
 
@@ -481,13 +724,16 @@ export async function handleStripeWebhook(request, env) {
     await env.DB.prepare(`UPDATE plus_users SET stripe_customer_id = ? WHERE id = ? AND stripe_customer_id IS NULL`).bind(fields.customer, userId).run();
   }
   await env.DB.prepare(
-    `INSERT INTO plus_entitlements (user_id, status, source, current_period_end, stripe_subscription_id, stripe_event_created, updated_at)
-     VALUES (?, ?, ?, COALESCE(?, datetime('now','+366 days')), ?, ?, datetime('now'))
+    `INSERT INTO plus_entitlements (user_id, status, source, current_period_end, stripe_subscription_id, stripe_event_created, cancel_at_period_end, renewal_amount_cents, updated_at)
+     VALUES (?, ?, ?, COALESCE(?, datetime('now','+366 days')), ?, ?, COALESCE(?, 0), ?, datetime('now'))
      ON CONFLICT(user_id) DO UPDATE SET status = excluded.status, source = excluded.source,
        current_period_end = COALESCE(?, plus_entitlements.current_period_end),
        stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, plus_entitlements.stripe_subscription_id),
+       cancel_at_period_end = COALESCE(?, plus_entitlements.cancel_at_period_end),
+       renewal_amount_cents = COALESCE(excluded.renewal_amount_cents, plus_entitlements.renewal_amount_cents),
        stripe_event_created = excluded.stripe_event_created, updated_at = excluded.updated_at
      WHERE COALESCE(plus_entitlements.stripe_event_created, 0) <= excluded.stripe_event_created`
-  ).bind(userId, fields.status, source, fields.current_period_end, fields.stripe_subscription_id, evt.created || 0, fields.current_period_end).run();
+  ).bind(userId, fields.status, source, fields.current_period_end, fields.stripe_subscription_id, evt.created || 0,
+    fields.cancel_at_period_end ?? null, fields.renewal_amount_cents ?? null, fields.current_period_end, fields.cancel_at_period_end ?? null).run();
   return pj({ ok: true });
 }
