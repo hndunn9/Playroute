@@ -20,7 +20,7 @@ import { FIT4MOM_URL, parseFit4momBlocks, mapFit4momEvent } from "./fit4mom.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
 import { renderCardPng } from "./og-render.js";
-import { PLUS_FREE_DAYS, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook } from "./plus.js";
+import { PLUS_FREE_DAYS, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
 const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
@@ -7829,6 +7829,12 @@ const worker = {
       ctx.waitUntil(generateNewsletterDraft(env).catch((err) => console.error("newsletter draft failed", err)));
     }
     ctx.waitUntil(runSources(env, { cadence: "daily" }).then(() => emailPendingReviewIfAny(env)));
+    // Playroute Plus renewal notices (src/plus.js): 25-40 days before each
+    // yearly renewal, plus a 7-day reminder. Only real memberships (and
+    // PLUS_TEST_EMAILS) get them, so this sends nothing before launch.
+    ctx.waitUntil(runPlusRenewalNotices(env, sendDigestEmail)
+      .then((sent) => { if (sent.length) console.log("[plus] renewal notices", JSON.stringify(sent.map(({ email, ...r }) => r))); })
+      .catch((err) => console.error("[plus] renewal notices failed", err)));
   },
   // HTTP entry point — this is what the frontend fetches from instead of
   // using a hardcoded JS array.
@@ -7882,6 +7888,8 @@ const worker = {
       if (url.pathname === "/plus/magic") return await handlePlusMagic(request, env, url);
       if (url.pathname === "/plus/mock-checkout") return await handleMockCheckout(request, env, url);
       if (url.pathname === "/plus/mock-billing") return await handleMockBilling(request, env, url);
+      if (url.pathname === "/plus/cancel") return await handlePlusCancelLink(request, env, url);
+      if (url.pathname === "/api/admin/plus/renewals") return await handleAdminPlusRenewals(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/playgrounds") return await handlePlaygrounds(env, url);
       if (url.pathname === "/api/hikes") return await handleHikes(env, url);
       if (url.pathname === "/api/sources") return await handleSources(env);

@@ -399,3 +399,15 @@ keep reads proportional to traffic:
   Webhook is idempotent (`plus_stripe_events`) and ignores events older than the last one applied.
   GA4: plus_gate_view, plus_sheet_open, plus_signup_start, plus_code_sent, plus_signed_in, plus_checkout_start,
   plus_purchase, plus_manage (each carries `plus_preview`). Tables: `migrations/2026-12-13-playroute-plus.sql`.
+  **Renewal notices** (Colorado C.R.S. 6-1-732: yearly auto-renewals need a notice 25–40 days before each renewal with
+  date, price and an online cancel): the daily cron runs `runPlusRenewalNotices` and sends the notice once a renewal is
+  38 days out (`NOTICE_WINDOW.sendAt`), plus a courtesy reminder at 7 days (`REMINDER_DAYS`, null to drop). Logged in
+  `plus_renewal_notices` (one row per user/period/kind, so never twice); a failed send deletes its row so tomorrow
+  retries; a notice sent inside 25 days is flagged late. The email's "Turn off auto-renewal" link (`/plus/cancel?t=`)
+  works without sign-in until that period ends (sets Stripe `cancel_at_period_end`). Only `source='stripe'` rows,
+  or `PLUS_TEST_EMAILS`, get emails, so nothing sends before launch. Renewal terms (`RENEWAL_TERMS`) show before purchase.
+  Admin > Growth > "Plus memberships & renewals" (`/api/admin/plus/renewals`) lists upcoming renewals, notice status,
+  and has Send due now / Send notice / "Renew in 30d (test)" (moves a test membership so the emails can be tried).
+  It returns member emails, so it **requires the `ADMIN_TOKEN` Worker secret** (header `X-Admin-Token`; the admin
+  page asks for it once per browser). The other /api/admin endpoints have no auth in code; don't copy that pattern
+  for anything with personal data. Columns/table: `migrations/2026-12-13-plus-renewal-notices.sql`.

@@ -3183,6 +3183,7 @@ function renderPlusStep(step, msg, isErr){
       <div class="plus-price"><strong>${escapeHtml(price)}</strong><span>Billed yearly · cancel anytime</span></div>${note}
       <button type="button" class="plus-btn" id="plusPayBtn" onclick="plusCheckout('mock')">Continue to payment</button>
       ${stripeToo?`<button type="button" class="plus-btn alt" onclick="plusCheckout('stripe')">Use Stripe test mode instead</button>`:""}
+      <p class="plus-note">${escapeHtml((plusState && plusState.terms) || "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.")}</p>
       <p class="plus-note">${plusPreview() ? "Preview: this opens a test checkout. Nothing is charged." : "Payment is handled by Stripe. Playroute never sees your card."}</p>
       <button type="button" class="plus-link" onclick="plusSignOut()">Sign out</button>`;
   } else if(step==="welcome"){
@@ -3196,7 +3197,8 @@ function renderPlusStep(step, msg, isErr){
     html = `${plusTestBadge()}<div class="plus-status">
         <div><span>Account</span><b>${escapeHtml(s.email || (plusPreview()==="plus"?"Preview member":"Signed out"))}</b></div>
         <div><span>Status</span><b>${escapeHtml(status)}</b></div>
-        ${s.renews?`<div><span>Renews</span><b>${escapeHtml(plusFmtDay(s.renews))}</b></div>`:""}
+        ${s.renews?`<div><span>${s.auto_renew===false?"Ends":"Renews"}</span><b>${escapeHtml(plusFmtDay(s.renews))}</b></div>`:""}
+        ${s.plus?`<div><span>Auto-renewal</span><b>${s.auto_renew===false?"Off":"On"}</b></div>`:""}
       </div>${note}
       ${plusPreview()==="plus" ? `<p class="plus-note">This is the member preview. Use “Real sign-up” in the preview bar to test billing.</p>`
         : s.plus ? `<button type="button" class="plus-btn alt" onclick="plusManage()">Manage billing</button>`
