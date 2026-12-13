@@ -63,6 +63,25 @@ export function splitFreeWindow(list, now, withinDays, days = PLUS_FREE_DAYS, ke
   return { free, locked };
 }
 
+// Up to 3 locked events for the upsell: one per title (a weekly storytime
+// shouldn't fill all three), soonest first. Short date like "Mon, Dec 21".
+export function plusLockedSample(locked, n = 3) {
+  const seen = new Set(), out = [];
+  for (const ev of locked) {
+    const key = String(ev.title || "").toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const d = new Date(ev.occurrence);
+    out.push({
+      t: String(ev.title).slice(0, 70),
+      d: isNaN(d) ? "" : d.toLocaleDateString("en-US", { timeZone: "America/Denver", weekday: "short", month: "short", day: "numeric" }),
+      c: ev.city || ""
+    });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
 export function testEmails(env) {
   return String(env.PLUS_TEST_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
@@ -409,7 +428,7 @@ h1{font-family:Georgia,"Playfair Display",serif;font-size:24px;margin:0 0 8px;}
 p{line-height:1.5;color:#5B6560;margin:0 0 14px;}
 .card{background:#ECEEE8;border:1px solid #D7DBD3;border-radius:14px;padding:16px;margin:16px 0;}
 .row{display:flex;justify-content:space-between;margin:6px 0;color:#1E2622;}
-.test{display:inline-block;background:#A88B3E;color:#fff;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border-radius:100px;padding:4px 10px;margin-bottom:12px;}
+.test{display:block;font-size:12px;color:#5B6560;margin-bottom:10px;}
 button,.btn{display:block;width:100%;box-sizing:border-box;min-height:48px;margin:10px 0;border-radius:100px;border:1px solid #46707E;background:#46707E;color:#fff;font-size:16px;font-weight:600;cursor:pointer;text-align:center;text-decoration:none;line-height:46px;}
 button.alt,.btn.alt{background:transparent;color:#46707E;}
 .err{color:#B2555A;font-weight:600;}

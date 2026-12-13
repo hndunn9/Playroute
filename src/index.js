@@ -20,7 +20,7 @@ import { FIT4MOM_URL, parseFit4momBlocks, mapFit4momEvent } from "./fit4mom.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
 import { renderCardPng } from "./og-render.js";
-import { PLUS_FREE_DAYS, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
+import { PLUS_FREE_DAYS, plusLockedSample, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
 const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
@@ -4494,9 +4494,11 @@ async function handleEvents(env, url) {
   return Response.json([...free, ...irregular], {
     headers: {
       ...CORS_HEADERS, "Cache-Control": "public, max-age=180",
-      "Access-Control-Expose-Headers": "X-Plus-Locked, X-Plus-Locked-From",
+      "Access-Control-Expose-Headers": "X-Plus-Locked, X-Plus-Locked-From, X-Plus-Locked-Sample",
       "X-Plus-Locked": String(locked.length),
-      "X-Plus-Locked-From": locked[0]?.occurrence || ""
+      "X-Plus-Locked-From": locked[0]?.occurrence || "",
+      // The next few locked titles, so the upsell shows real events (URI-encoded JSON: headers are ASCII).
+      "X-Plus-Locked-Sample": encodeURIComponent(JSON.stringify(plusLockedSample(locked)))
     }
   });
 }
