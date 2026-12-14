@@ -629,6 +629,21 @@ export async function handlePlusCheckout(request, env, url) {
   return pj({ url: session.url, kind: env.STRIPE_SECRET_KEY.startsWith("sk_test_") ? "stripe_test" : "stripe" });
 }
 
+// Plus includes the Sunday email (said at checkout and in /privacy). A new
+// member's address joins `subscribers` automatically. ON CONFLICT DO NOTHING:
+// an existing subscriber is untouched, and someone who unsubscribed earlier
+// stays unsubscribed (never re-activated). Real Stripe members always; test
+// and mock purchases only for PLUS_TEST_EMAILS, so preview runs stay out.
+export async function subscribeMemberToNewsletter(env, userId, source) {
+  const row = await env.DB.prepare(`SELECT email FROM plus_users WHERE id = ?`).bind(userId).first();
+  if (!row?.email) return false;
+  if (source !== "stripe" && !isTester(env, row.email)) return false;
+  const r = await env.DB.prepare(
+    `INSERT INTO subscribers (email, active) VALUES (?, 1) ON CONFLICT(email) DO NOTHING`
+  ).bind(row.email).run();
+  return !!r.meta?.changes;
+}
+
 async function grantMock(env, userId, status) {
   await env.DB.prepare(
     `INSERT INTO plus_entitlements (user_id, status, source, current_period_end, updated_at)
@@ -652,6 +667,7 @@ export async function handleMockCheckout(request, env, url) {
     const action = form.get("action");
     if (action === "pay") {
       await grantMock(env, sess.user_id, "active");
+      await subscribeMemberToNewsletter(env, sess.user_id, "mock");
       return redirect(`/?${qs}plus=welcome`);
     }
     if (action === "cancel") return redirect(`/?${qs}plus=canceled`);
@@ -754,5 +770,9 @@ export async function handleStripeWebhook(request, env) {
      WHERE COALESCE(plus_entitlements.stripe_event_created, 0) <= excluded.stripe_event_created`
   ).bind(userId, fields.status, source, fields.current_period_end, fields.stripe_subscription_id, evt.created || 0,
     fields.cancel_at_period_end ?? null, fields.renewal_amount_cents ?? null, fields.current_period_end, fields.cancel_at_period_end ?? null).run();
+  if (evt.type === "checkout.session.completed") {
+    try { await subscribeMemberToNewsletter(env, userId, source); }
+    catch (err) { console.error("[plus] newsletter add failed", err); } // never fail the webhook over it
+  }
   return pj({ ok: true });
 }

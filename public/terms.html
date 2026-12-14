@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Terms of use · Playroute</title>
+<meta name="description" content="The terms for using Playroute, the Sunday email, and Playroute Plus.">
+<link rel="canonical" href="https://playroute.co/terms">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=DM+Sans:wght@400;500;600;700&display=swap">
+<script>
+  try {
+    var t = localStorage.getItem('playroute-theme');
+    if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+</script>
+<style>
+/* Same tokens as public/index.html and public/partners.html. Shared with /privacy. */
+:root{
+  --cream:#F4F5F0;--parchment:#ECEEE8;--fog:#D7DBD3;--ink:#1E2622;--ink-soft:#5B6560;--sky:#46707E;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){--cream:#1D231F;--parchment:#12100F;--fog:#63726A;--ink:#EDEFE9;--ink-soft:#A7B0A4;}
+}
+:root[data-theme="dark"]{--cream:#1D231F;--parchment:#12100F;--fog:#63726A;--ink:#EDEFE9;--ink-soft:#A7B0A4;}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:var(--cream);font-family:'DM Sans',sans-serif;-webkit-font-smoothing:antialiased;color:var(--ink);font-size:15px;line-height:1.6;}
+.page{max-width:620px;margin:0 auto;padding:18px 20px 56px;}
+.topbar{display:flex;align-items:center;justify-content:space-between;padding-bottom:14px;border-bottom:1px solid var(--fog);}
+.wordmark{font-family:'Playfair Display',serif;font-weight:700;font-size:19px;color:var(--ink);text-decoration:none;}
+.topbar nav a{font-size:13px;color:var(--ink-soft);text-decoration:none;margin-left:14px;}
+.topbar nav a[aria-current="page"]{color:var(--ink);font-weight:600;}
+h1{font-family:'Playfair Display',serif;font-weight:600;font-size:30px;line-height:1.2;margin:28px 0 6px;}
+.effective{font-size:13px;color:var(--ink-soft);margin-bottom:16px;}
+h2{font-family:'Playfair Display',serif;font-weight:600;font-size:19px;margin:30px 0 8px;}
+p{margin-bottom:12px;}
+ul{margin:0 0 12px 20px;}
+li{margin-bottom:6px;}
+a{color:var(--sky);}
+.foot{margin-top:36px;padding-top:14px;border-top:1px solid var(--fog);font-size:12px;color:var(--ink-soft);}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="topbar">
+    <a class="wordmark" href="/">Playroute</a>
+    <nav aria-label="Policies"><a href="/privacy">Privacy</a><a href="/terms" aria-current="page">Terms</a></nav>
+  </div>
+  <main>
+  <h1>Terms of use</h1>
+  <p class="effective">Effective December 14, 2026</p>
+  <p>These terms cover playroute.co, the Sunday email, and Playroute Plus, all run by Playroute LLC, a Colorado company. By using Playroute you agree to them.</p>
+
+  <h2>Event listings</h2>
+  <p>We gather listings from libraries, cities, venues and organizers, and some are paid partner placements labeled “Playroute's Picks”. Times, prices, ages and availability can change without notice, so confirm with the organizer before you go. Playroute doesn't run these events and isn't responsible for them, their safety, or their cancellation.</p>
+
+  <h2>Playroute Plus</h2>
+  <ul>
+    <li><b>Price:</b> $20 per year, charged when you join.</li>
+    <li><b>Auto-renewal:</b> your membership renews automatically each year at the then-current price until you cancel. We'll email you 25 to 40 days before each renewal with the date and amount.</li>
+    <li><b>Cancelling:</b> turn off renewal any time, in one step, from the link in that email or from Manage billing in the app. You keep Plus until the end of the year you've paid for, and you won't be charged again.</li>
+    <li><b>Price changes:</b> we'll email you before any change takes effect, and you can cancel before it does.</li>
+  </ul>
+
+  <h2>Refunds</h2>
+  <p>You can cancel any time and keep Plus through the end of the year you've paid for. Payments aren't refunded for partial years, except where the law requires otherwise.</p>
+
+  <h2>Using Playroute</h2>
+  <p>Playroute is for personal, non-commercial use. Please don't copy the listings in bulk, scrape the site, or resell what's here. We may suspend access that harms the site or other families.</p>
+
+  <h2>AI tools and automated access</h2>
+  <p>AI assistants and search tools may read Playroute's public pages to answer a person's question, as long as they link back to playroute.co and point people to the organizer to confirm details. They may not copy the listings in bulk, rebuild or resell the calendar, read pages meant for members or the admin area, or try to get around Plus. The same rules are summarized for these tools in <a href="/llms.txt">/llms.txt</a>.</p>
+
+  <h2>Disclaimers and liability</h2>
+  <p>Playroute is provided as is, without warranties of any kind. To the extent the law allows, Playroute LLC isn't liable for indirect or consequential damages, and our total liability is limited to what you paid us in the past 12 months.</p>
+
+  <h2>Changes, law and contact</h2>
+  <p>We may update these terms; for meaningful changes we'll update the date above and email members first. Colorado law governs these terms, and disputes go to the state or federal courts in Boulder County. Questions: <a href="mailto:hello@playroute.co">hello@playroute.co</a>.</p>
+  </main>
+  <p class="foot"><a href="/">Back to Playroute</a> · <a href="/privacy">Privacy policy</a> · © 2026 Playroute LLC</p>
+</div>
+</body>
+</html>
