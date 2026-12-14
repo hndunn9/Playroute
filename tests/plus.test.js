@@ -154,3 +154,30 @@ test("admin renewals need the ADMIN_TOKEN secret", () => {
   assert.equal(adminAuthorized(req({ "X-Admin-Token": "nope00" }), { ADMIN_TOKEN: "s3cret" }), false);
   assert.equal(adminAuthorized(req({}), {}), false, "no secret set = locked");
 });
+
+import { subscribeMemberToNewsletter } from "../src/plus.js";
+
+function fakeDb(subscribers, users) {
+  return { prepare(sql) { return { bind(...a) { return {
+    first: async () => /FROM plus_users/.test(sql) ? users[a[0]] || null : null,
+    run: async () => {
+      if (/INSERT INTO subscribers/.test(sql)) {
+        if (subscribers.has(a[0])) return { meta: { changes: 0 } };
+        subscribers.set(a[0], 1); return { meta: { changes: 1 } };
+      }
+      return { meta: { changes: 0 } };
+    } }; } }; } };
+}
+
+test("new Plus members join the Sunday email; unsubscribers stay out", async () => {
+  const subs = new Map([["left@x.co", 0], ["already@x.co", 1]]);
+  const users = { 1: { email: "new@x.co" }, 2: { email: "left@x.co" }, 3: { email: "already@x.co" }, 4: { email: "tester@x.co" }, 5: { email: "preview@x.co" } };
+  const env = { DB: fakeDb(subs, users), PLUS_TEST_EMAILS: "tester@x.co" };
+  assert.equal(await subscribeMemberToNewsletter(env, 1, "stripe"), true);
+  assert.equal(subs.get("new@x.co"), 1);
+  assert.equal(await subscribeMemberToNewsletter(env, 2, "stripe"), false, "unsubscribed stays unsubscribed");
+  assert.equal(subs.get("left@x.co"), 0);
+  assert.equal(await subscribeMemberToNewsletter(env, 3, "stripe"), false, "already subscribed: no change");
+  assert.equal(await subscribeMemberToNewsletter(env, 4, "mock"), true, "testers' test purchases count");
+  assert.equal(await subscribeMemberToNewsletter(env, 5, "mock"), false, "other preview purchases don't");
+});

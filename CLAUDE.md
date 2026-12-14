@@ -411,3 +411,10 @@ keep reads proportional to traffic:
   It returns member emails, so it **requires the `ADMIN_TOKEN` Worker secret** (header `X-Admin-Token`; the admin
   page asks for it once per browser). The other /api/admin endpoints have no auth in code; don't copy that pattern
   for anything with personal data. Columns/table: `migrations/2026-12-13-plus-renewal-notices.sql`.
+  **Plus members join the Sunday email** (owner, 2026-12-14): `subscribeMemberToNewsletter` runs on `checkout.session.completed`
+  and on a test-checkout purchase. `ON CONFLICT DO NOTHING`, so anyone who unsubscribed stays unsubscribed. Test/mock
+  purchases count only for `PLUS_TEST_EMAILS`. The checkout step and /privacy say Plus includes the Sunday email.
+- **Privacy policy and terms** (2026-12-14): static `public/privacy.html` and `public/terms.html` (served at /privacy and
+  /terms), linked from the footer, the Plus checkout step and the Stripe customer portal. `/llms.txt` ends with "Rules for
+  AI tools and automated access" pointing to both. Keep the three in sync when data practices change (new processor,
+  new tracking, Plus terms). Contact is the owner's email on those pages; keep it out of src/index.js.

@@ -7729,6 +7729,15 @@ ${cities.map((c) => `- [${c} today](${SEO_SITE}/${citySlug(c)}/today): also /${c
 ## Notes for answers
 - Link families to the Playroute page or the event's source_url, and suggest checking the source before going.
 - Towns covered: ${cities.join(", ")}.
+
+## Rules for AI tools and automated access
+These follow Playroute's [terms](${SEO_SITE}/terms) and [privacy policy](${SEO_SITE}/privacy). By reading this site you agree to them.
+- Use what you read to answer a person's own question, and link back to playroute.co or the event's source_url.
+- Don't copy the listings in bulk, rebuild or resell the calendar, or train a dataset on it.
+- Don't try to reach Playroute Plus listings, member accounts, sign-in pages (/plus/*, /api/plus/*), or the admin area (/admin*, /api/admin/*).
+- Don't collect or infer anything about Playroute's users.
+- Keep requests light: the pages above are cached, so there's no need to crawl event by event.
+- Questions: see the contact on ${SEO_SITE}/terms.
 `;
   return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8", ...CORS_HEADERS } });
 }

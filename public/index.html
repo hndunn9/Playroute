@@ -1526,6 +1526,8 @@ footer{
         <li><a href="#section-playgrounds" onclick="event.preventDefault();scrollToSection('section-playgrounds')">Parks</a></li>
         <li><a href="#section-hikes" onclick="event.preventDefault();scrollToSection('section-hikes')">Hikes</a></li>
         <li><a href="#" onclick="event.preventDefault();openAboutDrawer()">About</a></li>
+        <li><a href="/privacy">Privacy</a></li>
+        <li><a href="/terms">Terms</a></li>
         <li class="fn-promote"><a href="/partners" onclick="trackClick('/partners',{title:'Promote with us (footer sitemap)',category:'support',action:'partner_click'})">Promote with us<span class="chip-new">New</span></a></li>
       </ul>
     </nav>
@@ -3185,6 +3187,7 @@ function renderPlusStep(step, msg, isErr){
     html = plusRow(PLUS_MARK_CAL, `You're signed in as <b>${escapeHtml((plusState&&plusState.email)||plusEmail)}</b>. Plus is $20 a year.`)
       + `${note}<button type="button" class="plus-go" id="plusPayBtn" onclick="plusCheckout('mock')">Continue to payment</button>
         <p class="plus-fine">${escapeHtml(terms)}${plusPreview()?"":" Payment goes through Stripe, so Playroute never sees your card."}</p>
+        <p class="plus-fine">Plus includes the Sunday email; unsubscribe anytime. By joining you agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</p>
         <div class="plus-actions">${stripeToo?`<button type="button" class="plus-later" onclick="plusCheckout('stripe')">Use Stripe test mode</button>`:""}<button type="button" class="plus-later" onclick="plusSignOut()">Sign out</button></div>${plusPreviewLine()}`;
   } else if(step==="welcome"){
     title.textContent = "You're all set";
