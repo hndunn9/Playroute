@@ -13,7 +13,7 @@ import { wlListPagerScript, wlSections } from "./wl-pager.js";
 import { cleanEventDescription, mentionsFee, jrCleanTitle } from "./event-text.js";
 import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSession } from "./session-slots.js";
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
-import { isMeadEvent, mapMeadEvent, libcalClock } from "./hpld-sources.js";
+import { isMeadEvent, mapMeadEvent, isCarbonValleyEvent, mapCarbonValleyEvent, libcalClock } from "./hpld-sources.js";
 import { collectJcplPages, mapJcplEvents } from "./jcpl-sources.js";
 import { DPL_LIBCAL_BASE, DPL_LIBCAL_LIST, dplDayListUrl, dplDays, dplBranch, mapDenverEvent, DENVER_METRO_BETA_CITIES, DENVER_METRO_PUBLIC, denverMetroVisible, gateDenverMetro } from "./denver-sources.js";
 import { FIT4MOM_URL, parseFit4momBlocks, mapFit4momEvent } from "./fit4mom.js";
@@ -4312,11 +4312,13 @@ SOURCE_RUNNERS.erie_ical = async () => {
 // page, keep campus "Mead Public Library".
 const MEAD_LIBCAL_LIST = "https://highplains.libcal.com/ajax/calendar/list?c=8181&date=0000-00-00&perpage=100&audience=&cats=&camps=&inc=0";
 const MEAD_HORIZON_DAYS = 45;
-async function fetchMeadLibrary() {
+// Shared HPLD LibCal campus runner: walks the district list and keeps one
+// campus. Used by Mead and Carbon Valley (Firestone).
+async function fetchHpldCampus({ name, isCampus, mapEvent }) {
   const today = toMountainDateStr(new Date());
   const horizon = toMountainDateStr(new Date(Date.now() + MEAD_HORIZON_DAYS * 864e5));
   const out = [];
-  let seenMead = 0, sample = null;
+  let seen = 0, sample = null;
   for (let page = 1; page <= 5; page++) {
     const res = await fetch(`${MEAD_LIBCAL_LIST}&page=${page}`, { headers: { "User-Agent": "PlayrouteBot/1.0 (+https://playroute.co)", Accept: "application/json" } });
     if (!res.ok) throw new Error(`HPLD LibCal list fetch failed: ${res.status}`);
@@ -4326,19 +4328,25 @@ async function fetchMeadLibrary() {
     const items = data.results || [];
     if (page === 1) sample = JSON.stringify(items.slice(0, 2)).slice(0, 900);
     for (const ev of items) {
-      if (!isMeadEvent(ev)) continue;
-      seenMead++;
-      const row = mapMeadEvent(ev, { today, horizon });
+      if (!isCampus(ev)) continue;
+      seen++;
+      const row = mapEvent(ev, { today, horizon });
       if (row) out.push(row);
     }
     if (items.length < 100) break; // last page
   }
-  // No Mead events at all (any audience) means the feed or campus name
-  // changed; Mead events that are all adult-only just means a quiet week.
-  if (seenMead === 0) throw zeroFoundError("Mead library (no events with a Mead campus)", sample);
+  // No campus events at all (any audience) means the feed or campus name
+  // changed; events that are all adult-only just means a quiet week.
+  if (seen === 0) throw zeroFoundError(`${name} (no events with that campus)`, sample);
   return out;
 }
+async function fetchMeadLibrary() {
+  return fetchHpldCampus({ name: "Mead library", isCampus: isMeadEvent, mapEvent: mapMeadEvent });
+}
 SOURCE_RUNNERS.mead_library = async () => fetchMeadLibrary();
+// Carbon Valley Regional Library, Firestone (HPLD), added 2026-12.
+SOURCE_RUNNERS.carbon_valley_library = async () =>
+  fetchHpldCampus({ name: "Carbon Valley library", isCampus: isCarbonValleyEvent, mapEvent: mapCarbonValleyEvent });
 
 // Denver Public Library (LibCal, denverlibrary.libcal.com), added 2026-11 for
 // the Denver metro beta. Same list endpoint as Mead, but c=-1 (all public

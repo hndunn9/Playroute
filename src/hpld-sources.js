@@ -49,9 +49,19 @@ export function isMeadEvent(ev) {
   return /^mead\b/i.test(String(ev.location || "").trim());
 }
 
+// Carbon Valley Regional Library (7 Park Ave, Firestone). Campus seen on the
+// live list 2026-12-15: "Carbon Valley Regional Library"; rooms are named
+// "Carbon Valley Storytime Room", "Carbon Valley Meeting Room 1", etc.
+export function isCarbonValleyEvent(ev) {
+  const campus = String(ev.campus || "").trim();
+  if (campus) return /\bcarbon valley\b/i.test(campus);
+  return /^carbon valley\b/i.test(String(ev.location || "").trim());
+}
+
 // One LibCal event -> Playroute candidate, or null when it isn't a dated
-// kid event inside [today, horizon].
-export function mapMeadEvent(ev, { today, horizon }) {
+// kid event inside [today, horizon]. `library` is the display name used in
+// `source`; `city` is the Playroute city.
+export function mapHpldEvent(ev, { today, horizon, city, library }) {
   const date = String(ev.startdt || "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || date > horizon) return null;
   if (ev.all_day || /cancel/i.test(ev.title || "")) return null;
@@ -66,8 +76,8 @@ export function mapMeadEvent(ev, { today, horizon }) {
   const room = decodeEntities(ev.location || "").trim();
   return {
     title,
-    source: `Mead Public Library${room ? " — " + room : ""}`,
-    city: "Mead",
+    source: `${library}${room ? " — " + room : ""}`,
+    city,
     category: "library",
     cost: "free",
     age_min: ages.age_min,
@@ -80,4 +90,12 @@ export function mapMeadEvent(ev, { today, horizon }) {
     note: desc ? truncate(desc, 300) : null,
     source_url: ev.url || "https://highplains.libcal.com/calendar?cid=8181"
   };
+}
+
+export function mapMeadEvent(ev, win) {
+  return mapHpldEvent(ev, { ...win, city: "Mead", library: "Mead Public Library" });
+}
+
+export function mapCarbonValleyEvent(ev, win) {
+  return mapHpldEvent(ev, { ...win, city: "Firestone", library: "Carbon Valley Regional Library" });
 }
