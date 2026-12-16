@@ -111,6 +111,12 @@ keep reads proportional to traffic:
   from date link to date link, so it looks the title up by the event's own URL (`longmontTitlesByPath`)
   and cuts the description at the next day header ("Fri 16"). Taking the first title inside the chunk
   gave every card the NEXT event's title (Aug–Oct 2026; mislabeled history was cleared).
+- **My Nature Lab** (`my_nature_lab`, weekly-c, `src/my-nature-lab.js`): queues dated special events from
+  `/special-events` (heading line, then "October 31, 2026 | 10 am - 4 pm"). Story Time has no per-date listings, so its two
+  weekly rows are hand-kept (`source_id` 31, paused via `excluded_ranges`); the runner raises one `irregular` review item when
+  the site's "Story Time Paused Until …" banner or "Sundays & Fridays, 9-10 AM" line disagrees with those rows.
+  The source was disabled 2026-10-01 to 2026-12-16. A Run on a disabled source now says "Not run: source is paused"
+  (it used to show "❌ HTTP 200").
 - **Rebuilt 2026-10** (each had sat at "ok, 0 found" for weeks):
   - Lyons, Westminster, Broomfield: shared Library Market parser (`fetchLibraryMarketBlocks`). Cards are split
     at date headers ("Oct 13 2026 Tue") or at title links (Broomfield's "Tuesday, October 13, 2026 at …" line

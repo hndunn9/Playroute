@@ -1,4 +1,5 @@
 import { parseEriekidsClub } from "./erie-kids-club.js";
+import { MNL_URL, parseMyNatureLab, storyTimeFlags } from "./my-nature-lab.js";
 import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SOURCE_RUNNERS, REJECT_REASONS, titleKey, looksCancelled, stripDateSuffix, verifiableLinkedEvent } from "./pipeline.js";
 // Re-exported (not just defined in its own file) because wrangler.jsonc's
 // workflows binding points at class_name "EventDiscoveryWorkflow", and
@@ -1919,28 +1920,13 @@ async function fetchAndScanAnythinkThornton() {
 
 SOURCE_RUNNERS.anythink_thornton = async () => fetchAndScanAnythinkThornton();
 
-// --- My Nature Lab (Louisville) Story Time scraper (pending-review only) ---
-// Source: https://www.mynaturelab.org/story-time -- a Wix site. Confirmed
-// server-rendered (a plain fetch returns the actual dated listings, not an
-// empty JS shell), so no headless browser needed. Runs MONTHLY, not daily
-// (see wrangler.jsonc cron + scheduled() branch below) -- the page only ever
-// lists ~4 upcoming weeks of topics at a time, so a monthly check is enough
-// to catch each new batch as it's posted.
-//
-// IMPORTANT -- selectors below are a best-effort guess against the *rendered
-// text* of the page (via a markdown-style fetch), not the actual raw HTML,
-// which this environment couldn't access directly. The site's own copy is
-// also internally inconsistent -- meta tags and one paragraph say
-// "Wednesdays and Sundays", but the big on-page header and every single
-// dated listing pair Sunday with Thursday. This scraper trusts the dated
-// listings (Sunday + Thursday) since that's the pattern actually backed by
-// real per-topic dates, not the prose. Given the raw-HTML gap, this source
-// is registered with confidence='review' in scrape_sources, so every
-// candidate it produces gets a validation warning regardless of how clean
-// it looks -- don't flip that to 'trusted' without confirming the regex
-// against a real page fetch first (log _rawTextSample the way the Boulder
-// scraper does).
-const MY_NATURE_LAB_URL = "https://www.mynaturelab.org/special-events";
+// --- My Nature Lab (Louisville), src/my-nature-lab.js ---
+// Reads https://www.mynaturelab.org/special-events weekly (weekly-c). Queues dated
+// special events (next 90 days) and, at most, one review item when the site's Story Time
+// state (paused banner, days, time) disagrees with the two standing weekly Story Time rows
+// (events with source_id = this source). Rebuilt 2026-12: the source had been disabled
+// since 2026-10-01, and a disabled source's Run button showed "HTTP 200".
+const MNL_HORIZON_DAYS = 90;
 
 function stripHtmlToText(html) {
   return html
@@ -1952,60 +1938,19 @@ function stripHtmlToText(html) {
     .trim();
 }
 
-// REWRITTEN 2026-09 -- the site's Story Time program changed shape entirely
-// since this was first built: it used to be a themed, rotating book/animal
-// series on Sunday + Thursday at 9:15am, scraped as individually-dated
-// candidates via a regex matching that specific block structure. The old
-// regex (matched against "Sunday, <Month> <Day> and Thursday...Story:
-// <Book> by <Author>...Animal Encounter: <Animal>") silently stopped
-// matching anything once the page was redesigned, so the scraper kept
-// reporting "ok" every month while actually finding nothing -- the
-// events table quietly filled up with only-ever-older stale entries with
-// no fresh replacements, which is what actually prompted this fix.
-//
-// The current real format is a simple, stable weekly commitment (Fridays
-// & Sundays, 9-10 AM -- confirmed directly, 2026-09, superseding an
-// earlier page-text read that said Sundays & Wednesdays), not
-// date-specific themed content -- there's no per-date detail left to
-// scrape. So this is no longer a candidate-generating scraper at all: the
-// two weekly rows (Friday + Sunday, 9-10am) are entered directly and
-// don't expire. This function's
-// only job now is periodic confirmation that the schedule text on the page
-// still matches what's in the database -- if My Nature Lab changes it
-// again, this surfaces ONE flag for a human to check, rather than trying
-// to guess-parse whatever the new format turns out to be.
-async function fetchAndScanMyNatureLab() {
-  const res = await fetch(MY_NATURE_LAB_URL, {
-    headers: { "User-Agent": "PlayrouteBot/1.0 (+https://playroute.co)" }
-  });
-  if (!res.ok) throw new Error(`My Nature Lab fetch failed: ${res.status}`);
-  const text = stripHtmlToText(await res.text());
-
-  const scheduleConfirmed = /Fridays?\s*(&|and)\s*Sundays?/i.test(text) && /9\s*[–-]\s*10\s*AM/i.test(text);
-  if (scheduleConfirmed) return []; // matches what's already on file -- nothing to queue
-
-  // Schedule text no longer matches what the two standing weekly rows
-  // assume -- flag it rather than silently doing nothing (the old
-  // failure mode) or guessing at a new format.
-  return [{
-    title: "My Nature Lab Story Time schedule may have changed",
-    source: "My Nature Lab",
-    city: "Louisville",
-    category: "museum",
-    cost: "free",
-    age_min: 0,
-    age_max: 18,
-    day_of_week: "Sunday",
-    start_time: "09:00",
-    display_time: "9:00 – 10:00 AM (unconfirmed -- see note)",
-    recurrence: "weekly",
-    note: `The page text no longer confirms the expected "Fridays & Sundays, 9-10 AM" schedule. Verify against ${MY_NATURE_LAB_URL} and update the two standing weekly Story Time rows directly if it's changed.`,
-    source_url: MY_NATURE_LAB_URL,
-    raw_excerpt: truncateAtBoundary(text, 400)
-  }];
-}
-
-SOURCE_RUNNERS.my_nature_lab = async () => fetchAndScanMyNatureLab();
+SOURCE_RUNNERS.my_nature_lab = async (env, source) => {
+  const { text } = await fetchTextWithFallback(env, MNL_URL, {}, "My Nature Lab");
+  const today = toMountainDateStr(new Date());
+  const { storyTime, events } = parseMyNatureLab(text, { today, horizonDays: MNL_HORIZON_DAYS });
+  // A page that no longer looks like the events page is a broken scraper, not a quiet month.
+  if (!events.length && !storyTime.paused && !storyTime.days) {
+    throw zeroFoundError("My Nature Lab", stripHtmlToText(text).slice(0, 900));
+  }
+  const { results: rows } = await env.DB.prepare(
+    `SELECT title, day_of_week, start_time, excluded_ranges FROM events WHERE source_id = ? AND recurrence = 'weekly'`
+  ).bind(source.id).all();
+  return [...events, ...storyTimeFlags(storyTime, rows, { today })];
+};
 
 // --- Louisville Public Library (+ its Superior outreach storytime) ---
 // Events live on events.louisvilleco.gov/cultural. Every event links to
@@ -7834,11 +7779,7 @@ const worker = {
       return;
     }
     if (event.cron === "0 9 1 * *") {
-      // Monthly — My Nature Lab posts topics in ~4-week batches, so a daily
-      // check would just be re-scanning the same page for nothing. This
-      // trigger previously existed in code but was never actually
-      // registered in wrangler.jsonc, so it had never fired — fixed
-      // alongside this redesign.
+      // Monthly cadence sources. My Nature Lab moved to weekly-c in 2026-12.
       ctx.waitUntil(runSources(env, { cadence: "monthly" }).then(() => emailPendingReviewIfAny(env)));
       return;
     }
