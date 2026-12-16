@@ -76,6 +76,13 @@ keep reads proportional to traffic:
 - Set `source_id` to the matching `scrape_sources` row when one exists.
 - Gyms and businesses: list drop-in events only, not membership programming.
 - Athletic Adventures has a Frederick address but is always listed as **Erie**.
+- **Past one-time events are archived, not deleted.** The daily cron (`archivePastEvents`) moves
+  `recurrence='dated'` rows more than `ARCHIVE_AFTER_DAYS` (30) days past from `events` to `events_archive`
+  (same columns + `archived_at`; copy and delete in one batch, 400 rows at a time). Weekly and monthly series
+  never move. The app, newsletter, sitemap and coverage only read from yesterday on, so nothing families see
+  changes. Old share pages (`loadShareEvent`) and source freshness `last_added` also read the archive. A new
+  `events` column must be added to `events_archive` too, or the archive silently skips it
+  (`archiveColumns` copies only shared columns). Admin > Pipeline > "Past events archive" shows counts and runs it.
 
 ## Event discovery (LLM)
 - **The paid `EventDiscoveryWorkflow` LLM step is switched off** (2026-12-16, API credits ran out). Code is kept;
@@ -306,6 +313,13 @@ keep reads proportional to traffic:
   Pipeline opens with the "Source & city freshness" panel expanded (owner, 2026-12-05); the top summary strip
   (pending / errors / cities / quiet manual sources) and its city alert rows were removed. `/api/coverage-alerts`
   still feeds Today's signals.
+- Admin Review (Dec 2026): each queued card has **Edit** (`POST /api/update-pending?token=`, re-runs
+  `validateCandidate`, so a fixed ⛔ item becomes approvable; a grouped card edits all its dates but never the
+  date fields). **"➕ Add an event by hand"** posts to `/api/add-pending`, which only ever inserts into
+  `pending_events` (dedup `admin_manual:...`, card tag "Added by you"); it refuses an exact-looking duplicate with
+  409 until "Add anyway". **Duplicate flags** come with `/api/pending-events` as `dup_hints`
+  (`findDuplicateHints` in `src/review-tools.js`): same city, loose title, same day, same location. Same start time
+  is "likely" (red, one-tap reject as duplicate), another time is "check" (amber). One batched query per load.
 - Weekly stats are week-to-date (the visitor-hash salt rotates Monday midnight MT),
   so `/api/stats` compares against the same elapsed time last week, not the full week.
 - Recommended-section A/B test: 50/50 random split. Read at **80% confidence**
