@@ -1,6 +1,7 @@
 import { parseEriekidsClub } from "./erie-kids-club.js";
 import { MNL_URL, parseMyNatureLab, storyTimeFlags } from "./my-nature-lab.js";
 import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SOURCE_RUNNERS, REJECT_REASONS, titleKey, looksCancelled, stripDateSuffix, verifiableLinkedEvent } from "./pipeline.js";
+import { normalizePendingEdit, findDuplicateHints, duplicateScope, archiveColumns, ARCHIVE_AFTER_DAYS, ARCHIVE_BATCH } from "./review-tools.js";
 // Re-exported (not just defined in its own file) because wrangler.jsonc's
 // workflows binding points at class_name "EventDiscoveryWorkflow", and
 // Cloudflare resolves that against whatever this file (the `main` entry
@@ -3444,6 +3445,18 @@ async function handleSourceFreshness(env) {
       estimateOccurrencesInWindow(r.day_of_week, r.recurrence, FRESHNESS_WINDOW_DAYS, r.season_start, r.season_end));
   }
   for (const r of src) r.upcoming = (r.upcoming || 0) + (recBySource.get(r.id) || 0);
+  // Past one-time events move to events_archive after ARCHIVE_AFTER_DAYS; their add
+  // dates still count toward "last added" (idx_events_archive_source_created).
+  try {
+    const { results: arch } = await env.DB.prepare(
+      `SELECT source_id, MAX(created_at) AS t FROM events_archive WHERE source_id IS NOT NULL GROUP BY source_id`
+    ).all();
+    const archBySource = new Map(arch.map((a) => [a.source_id, a.t]));
+    for (const r of src) {
+      const t = archBySource.get(r.id);
+      if (t && (!r.last_added || t > r.last_added)) r.last_added = t;
+    }
+  } catch { /* events_archive not created yet */ }
   const sources = src.map((r) => {
     let status, detail;
     if (r.mode === "auto") {
@@ -6248,7 +6261,192 @@ async function handlePendingEventsList(env) {
      ORDER BY CASE WHEN change_type IS NOT NULL THEN 0 ELSE 1 END,
               CASE severity WHEN 'error' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, discovered_at DESC`
   ).all();
+  // Duplicate hints on each Review card (src/review-tools.js): one batched read of
+  // the live rows in the queue's cities and date span, never a query per item.
+  const live = await loadLiveForDuplicateHints(env, results);
+  const hints = findDuplicateHints(results, live, results);
+  for (const r of results) r.dup_hints = hints.get(r.id) || [];
   return json({ count: results.length, pending: results });
+}
+
+async function loadLiveForDuplicateHints(env, pending) {
+  const { cities, minDate, maxDate } = duplicateScope(pending);
+  if (cities.length > 90) cities.length = 90; // stay under D1's bound-parameter limit
+  if (!cities.length) return [];
+  const datedClause = minDate ? `(event_date BETWEEN ? AND ?)` : `0`;
+  const { results } = await env.DB.prepare(
+    `SELECT id, title, city, source, source_id, recurrence, event_date, day_of_week, start_time, display_time,
+            season_start, season_end, excluded_ranges
+       FROM events
+      WHERE city IN (${cities.map(() => "?").join(",")})
+        AND recurrence != 'irregular'
+        AND (event_date IS NULL OR ${datedClause})`
+  ).bind(...cities, ...(minDate ? [minDate, maxDate] : [])).all();
+  return results || [];
+}
+
+// Admin Review: fix a queued item before approving it (Dec 2026). Change-type flags
+// (cancellation / time change) act on a live row and can't be edited. The item is
+// re-validated, so a fixed "missing info" item becomes approvable.
+async function handleUpdatePending(request, env, url) {
+  const token = url.searchParams.get("token");
+  if (!token) return json({ error: "Missing token" }, 400);
+  const row = await env.DB.prepare(`SELECT * FROM pending_events WHERE approval_token = ? AND status = 'pending'`).bind(token).first();
+  if (!row) return json({ error: "This item was already handled or doesn't exist." }, 404);
+  if (row.change_type) return json({ error: "Cancellation and time-change flags can't be edited. Approve or reject them." }, 400);
+  let changes;
+  try {
+    changes = normalizePendingEdit(await request.json(), row);
+  } catch (err) {
+    return json({ error: err.message || String(err) }, 400);
+  }
+  const merged = { ...row, ...changes };
+  if (!merged.source) return json({ error: "Location (where it happens) can't be empty." }, 400);
+  const sourceRow = row.source_id ? await env.DB.prepare(`SELECT * FROM scrape_sources WHERE id = ?`).bind(row.source_id).first() : null;
+  const { severity, issues } = validateCandidate(merged, sourceRow);
+  const prior = safeJsonArray(row.validation_notes).filter((i) => i.level === "info");
+  const notes = [...issues, ...prior.filter((p) => !issues.some((i) => i.reason === p.reason))];
+  const cols = Object.keys(changes);
+  await env.DB.prepare(
+    `UPDATE pending_events SET ${cols.map((c) => `${c} = ?`).join(", ")}${cols.length ? ", " : ""}severity = ?, validation_notes = ?
+      WHERE id = ? AND status = 'pending'`
+  ).bind(...cols.map((c) => changes[c]), severity, JSON.stringify(notes), row.id).run();
+  const item = await env.DB.prepare(`SELECT * FROM pending_events WHERE id = ?`).bind(row.id).first();
+  return json({ ok: true, item, severity, issues: notes });
+}
+
+function safeJsonArray(s) {
+  try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
+// Admin Review: add an event by hand (Dec 2026). Owner's rule: anything added by
+// hand goes into the Review queue for approval, never straight to the live
+// calendar. Same checks as a scraped item: required fields block it, and a likely
+// duplicate (live or already queued) asks before queuing unless force=1.
+const ADMIN_MANUAL_KEY = "admin_manual";
+async function handleAddPending(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "Expected JSON" }, 400); }
+  let ev;
+  const ageWarn = [];
+  try {
+    const recurrence = String(body.recurrence || "").trim() || (String(body.event_date || "").trim() ? "dated" : "");
+    ev = normalizePendingEdit({ ...body, recurrence });
+  } catch (err) {
+    return json({ error: err.message || String(err) }, 400);
+  }
+  if (ev.age_min == null || ev.age_max == null) {
+    ageWarn.push({ level: "warn", reason: `No age range given; set to ${ev.age_min ?? 0}\u2013${ev.age_max ?? 12}` });
+    ev.age_min = ev.age_min ?? 0;
+    ev.age_max = ev.age_max ?? 12;
+  }
+  if (!ev.source) return json({ error: "Add where it happens (the venue or library branch)." }, 400);
+  // A registered manual source gets its source_id, so freshness tracking counts it.
+  let sourceId = null;
+  for (const [id, kw] of Object.entries(MANUAL_SOURCE_KEYWORDS)) {
+    if (ev.source.toLowerCase().includes(String(kw).toLowerCase())) { sourceId = Number(id); break; }
+  }
+  const { severity, issues } = validateCandidate(ev, null);
+  issues.push(...ageWarn);
+  if (severity === "error") {
+    return json({ error: "Missing or invalid details", issues: issues.filter((i) => i.level === "error") }, 422);
+  }
+  const candidate = { ...ev, id: -1, source_id: sourceId };
+  const [live, { results: queued }] = await Promise.all([
+    loadLiveForDuplicateHints(env, [candidate]),
+    env.DB.prepare(`SELECT id, title, city, source, source_id, recurrence, event_date, day_of_week, start_time, display_time, change_type
+                      FROM pending_events WHERE status = 'pending' AND city = ?`).bind(ev.city).all()
+  ]);
+  const hints = findDuplicateHints([candidate], live, queued).get(-1) || [];
+  const likely = hints.filter((h) => h.level === "likely");
+  if (likely.length && !body.force) {
+    return json({ duplicate: true, hints: likely }, 409);
+  }
+  if (likely.length) {
+    const h = likely[0];
+    issues.push({ level: "warn", reason: `Added anyway though it matches ${h.kind === "live" ? "live" : "queued"} "${h.title}" at ${h.display_time || h.start_time} (${h.when})` });
+  }
+  issues.push({ level: "info", reason: "Added by hand in admin" });
+  const finalSeverity = issues.some((i) => i.level === "warn") ? "warn" : "clean";
+  const dedupKey = buildStableDedupKey(ADMIN_MANUAL_KEY, ev);
+  const res = await env.DB.prepare(
+    `INSERT INTO pending_events
+      (title, source, city, category, cost, age_min, age_max, day_of_week, event_date, start_time,
+       display_time, recurrence, note, source_url, raw_excerpt, dedup_key, approval_token, severity,
+       validation_notes, source_id, season_start, season_end)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(dedup_key) DO NOTHING`
+  ).bind(
+    ev.title, ev.source, ev.city, ev.category, ev.cost, ev.age_min, ev.age_max, ev.day_of_week,
+    ev.event_date ?? null, ev.start_time, ev.display_time, ev.recurrence, ev.note ?? null, ev.source_url,
+    "Added by hand in admin", dedupKey, crypto.randomUUID(), finalSeverity, JSON.stringify(issues), sourceId,
+    ev.season_start ?? null, ev.season_end ?? null
+  ).run();
+  if (!(res.meta.changes > 0)) return json({ error: "This exact event was already added by hand before (it's queued or was decided)." }, 409);
+  return json({ ok: true, id: res.meta.last_row_id, severity: finalSeverity, issues });
+}
+
+// ---------------------------------------------------------------------
+// PAST-EVENT ARCHIVE (Dec 2026). One-time events whose date is more than
+// ARCHIVE_AFTER_DAYS gone move from `events` to `events_archive` (same columns
+// plus archived_at). Nothing families see reads them: /api/events, the
+// newsletter, the sitemap and SEO pages only read from yesterday on. Old share
+// links (/e/<id>) still find the row in the archive. Every row is kept, so
+// history and stats stay answerable. Weekly/monthly series are never archived.
+// Runs from the daily cron; admin > Pipeline has a button and the counts.
+// ---------------------------------------------------------------------
+async function archivePastEvents(env, { maxBatches = 10 } = {}) {
+  const colsOf = async (t) => (await env.DB.prepare(`PRAGMA table_info(${t})`).all()).results.map((r) => r.name);
+  const archCols = await colsOf("events_archive");
+  if (!archCols.length) return { ok: false, error: "events_archive table is missing (see migrations/2026-12-16-events-archive.sql)" };
+  const cols = archiveColumns(await colsOf("events"), archCols);
+  const list = cols.join(", ");
+  const cutoff = `-${ARCHIVE_AFTER_DAYS} days`;
+  let moved = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const { results: ids } = await env.DB.prepare(
+      `SELECT id FROM events WHERE recurrence = 'dated' AND event_date IS NOT NULL AND event_date < date('now', ?) LIMIT ?`
+    ).bind(cutoff, ARCHIVE_BATCH).all();
+    if (!ids.length) break;
+    const idList = ids.map((r) => Number(r.id)).filter(Number.isFinite).join(",");
+    // One batch = one transaction: copied and removed together, or neither.
+    await env.DB.batch([
+      env.DB.prepare(`INSERT OR REPLACE INTO events_archive (${list}, archived_at) SELECT ${list}, CURRENT_TIMESTAMP FROM events WHERE id IN (${idList})`),
+      env.DB.prepare(`DELETE FROM events WHERE id IN (${idList}) AND id IN (SELECT id FROM events_archive)`)
+    ]);
+    moved += ids.length;
+    if (ids.length < ARCHIVE_BATCH) break;
+  }
+  await env.DB.prepare(`INSERT INTO job_runs (job_name, status, details) VALUES ('archive_past_events', 'ok', ?)`)
+    .bind(JSON.stringify({ moved, after_days: ARCHIVE_AFTER_DAYS })).run();
+  return { ok: true, moved, after_days: ARCHIVE_AFTER_DAYS };
+}
+
+async function handleArchiveStatus(env) {
+  const live = await env.DB.prepare(
+    `SELECT SUM(CASE WHEN event_date < date('now', ?) THEN 1 ELSE 0 END) AS due,
+            SUM(CASE WHEN event_date < date('now') THEN 1 ELSE 0 END) AS past
+       FROM events WHERE recurrence = 'dated' AND event_date IS NOT NULL`
+  ).bind(`-${ARCHIVE_AFTER_DAYS} days`).first();
+  let archived = null, lastRun = null;
+  try {
+    archived = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM events_archive`).first()).n;
+  } catch { archived = null; }
+  lastRun = await env.DB.prepare(
+    `SELECT ran_at, details FROM job_runs WHERE job_name = 'archive_past_events' ORDER BY id DESC LIMIT 1`
+  ).first();
+  return json({
+    after_days: ARCHIVE_AFTER_DAYS,
+    due: live?.due || 0,
+    past_still_live: live?.past || 0,
+    archived,
+    table_ready: archived !== null,
+    last_run: lastRun ? { ran_at: lastRun.ran_at, ...safeJsonObject(lastRun.details) } : null
+  });
+}
+
+function safeJsonObject(s) {
+  try { const v = JSON.parse(s || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 
 // Self-service answer to "how do I know the pending queue doesn't already
@@ -7614,7 +7812,9 @@ ${list.length > shown.length ? `<p>${list.length - shown.length} more in the app
 const SHARE_PAGE_TTL = 900;
 const SHARE_EVENT_COLS = "id, title, source, city, category, cost, age_min, age_max, day_of_week, start_time, recurrence, event_date";
 async function loadShareEvent(env, url, id) {
-  const ev = await env.DB.prepare(`SELECT ${SHARE_EVENT_COLS} FROM events WHERE id = ?`).bind(id).first();
+  let ev = await env.DB.prepare(`SELECT ${SHARE_EVENT_COLS} FROM events WHERE id = ?`).bind(id).first();
+  // Links shared before an event was archived (archivePastEvents) still get their preview.
+  if (!ev) ev = await env.DB.prepare(`SELECT ${SHARE_EVENT_COLS} FROM events_archive WHERE id = ?`).bind(id).first().catch(() => null);
   if (!ev || ev.recurrence === "irregular") return null;
   // Feature flag: Denver-metro beta towns stay hidden until DENVER_METRO_PUBLIC
   // (?ff_denver=1 previews), same as /api/events.
@@ -7849,6 +8049,8 @@ const worker = {
       ctx.waitUntil(generateNewsletterDraft(env).catch((err) => console.error("newsletter draft failed", err)));
     }
     ctx.waitUntil(runSources(env, { cadence: "daily" }).then(() => emailPendingReviewIfAny(env)));
+    // Past one-time events older than ARCHIVE_AFTER_DAYS move to events_archive.
+    ctx.waitUntil(archivePastEvents(env).catch((err) => console.error("archive past events failed", err)));
     // Playroute Plus renewal notices (src/plus.js): 25-40 days before each
     // yearly renewal, plus a 7-day reminder. Only real memberships (and
     // PLUS_TEST_EMAILS) get them, so this sends nothing before launch.
@@ -8111,6 +8313,18 @@ const worker = {
       }
       if (url.pathname === "/api/review-rules" && request.method === "DELETE") {
         return await handleDeleteReviewRule(env, url);
+      }
+      if (url.pathname === "/api/update-pending" && request.method === "POST") {
+        return await handleUpdatePending(request, env, url);
+      }
+      if (url.pathname === "/api/add-pending" && request.method === "POST") {
+        return await handleAddPending(request, env);
+      }
+      if (url.pathname === "/api/archive-status" && request.method === "GET") {
+        return await handleArchiveStatus(env);
+      }
+      if (url.pathname === "/api/archive-past-events" && request.method === "POST") {
+        return json(await archivePastEvents(env));
       }
       if (url.pathname === "/api/pending-events" && request.method === "GET") {
         return await handlePendingEventsList(env);
