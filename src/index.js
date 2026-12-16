@@ -7,6 +7,8 @@ import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SO
 // point) exports -- a class sitting in discovery-workflow.js alone,
 // without this re-export, would be invisible to the platform.
 export { EventDiscoveryWorkflow } from "./discovery-workflow.js";
+import { discoveryWorkflowEnabled } from "./discovery-workflow.js";
+import { WEEKLY_DISCOVERY_KEY, WEEKLY_DISCOVERY_JOB, WEEKLY_DISCOVERY_GUARD_TRIGGER, summarizeDiscoveryRun, auditDiscoveryRun } from "./discovery-rules.js";
 import { SCRAPE_HORIZON_DAYS, scrapeWindow, inScrapeWindow, occurrenceWithinDays } from "./scrape-horizon.js";
 import { cleanSourceForDisplay, selectDigestDays } from "./digest-rules.js";
 import { responseText, repairReplacementChars } from "./text-decode.js";
@@ -4567,6 +4569,61 @@ async function handleHikes(env, url) {
   return json(gateDenverMetro(results, denverMetroVisible(url)));
 }
 
+// ── WEEKLY DISCOVERY (CLAUDE) ── admin Pipeline card. Shows each weekly
+// Claude Duet run (job_runs rows, job_name WEEKLY_DISCOVERY_JOB), checks each
+// run's reported counts against pending_events, and checks that every live
+// event tagged with this source came through an approved Review item.
+// Not edge-cached: it's an admin view loaded on open, a few thousand reads.
+async function handleDiscoveryRuns(env) {
+  const src = await env.DB.prepare(
+    `SELECT id, last_run_at, last_run_status, last_found, last_error, enabled FROM scrape_sources WHERE source_key = ?`
+  ).bind(WEEKLY_DISCOVERY_KEY).first();
+  if (!src) return json({ configured: false });
+  const { results: jobRows } = await env.DB.prepare(
+    `SELECT id, ran_at, status, details FROM job_runs WHERE job_name = ? ORDER BY ran_at DESC LIMIT 6`
+  ).bind(WEEKLY_DISCOVERY_JOB).all();
+  const summaries = jobRows.map(summarizeDiscoveryRun);
+  const starts = summaries.map((r) => r.started_at).filter(Boolean).sort();
+  // One pass each over this source's pending rows and over events added since
+  // the oldest run shown, instead of a query per run.
+  let pendingTimes = [], liveTimes = [];
+  if (starts.length) {
+    ({ results: pendingTimes } = await env.DB.prepare(
+      `SELECT discovered_at AS t FROM pending_events WHERE source_id = ? AND discovered_at >= ?`
+    ).bind(src.id, starts[0]).all());
+    ({ results: liveTimes } = await env.DB.prepare(
+      `SELECT created_at AS t FROM events WHERE created_at >= ?`
+    ).bind(starts[0]).all());
+  }
+  const countIn = (rows, a, b) => rows.filter((r) => r.t >= a && r.t <= b).length;
+  const runs = summaries.map((r) => r.started_at && r.finished_at
+    ? auditDiscoveryRun(r, { pendingInWindow: countIn(pendingTimes, r.started_at, r.finished_at), liveInWindow: countIn(liveTimes, r.started_at, r.finished_at) })
+    : auditDiscoveryRun(r));
+  const review = await env.DB.prepare(
+    `SELECT SUM(status = 'pending') AS pending, SUM(status = 'approved') AS approved, SUM(status = 'rejected') AS rejected
+     FROM pending_events WHERE source_id = ?`
+  ).bind(src.id).first();
+  const live = await env.DB.prepare(
+    `SELECT COUNT(*) AS live,
+            SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM pending_events p WHERE p.dedup_key = e.libcal_event_id AND p.source_id = e.source_id AND p.status = 'approved') THEN 1 ELSE 0 END) AS untraced
+     FROM events e WHERE e.source_id = ?`
+  ).bind(src.id).first();
+  let guardInstalled = null;
+  try {
+    const g = await env.DB.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name = ?`).bind(WEEKLY_DISCOVERY_GUARD_TRIGGER).first();
+    guardInstalled = !!(g && g.n);
+  } catch { guardInstalled = null; }
+  return json({
+    configured: true,
+    source: src,
+    runs,
+    review: { pending: review?.pending || 0, approved: review?.approved || 0, rejected: review?.rejected || 0 },
+    live: { total: live?.live || 0, untraced: live?.untraced || 0 },
+    guardInstalled,
+    workflowEnabled: discoveryWorkflowEnabled(env)
+  });
+}
+
 async function handleSources(env) {
   const { results } = await env.DB.prepare("SELECT * FROM scrape_sources").all();
   return json(results);
@@ -7939,11 +7996,19 @@ const worker = {
       // Optional ?city=Boulder forces a specific city instead of the
       // automatic least-recently-run pick.
       if (url.pathname === "/api/run-discovery" && request.method === "POST") {
+        // Switched off 2026-12-16 (API credits ran out): discovery runs weekly
+        // in Claude Duet instead. See discoveryWorkflowEnabled().
+        if (!discoveryWorkflowEnabled(env)) {
+          return json({ error: "Paid LLM discovery is switched off. Discovery now runs weekly in Claude Duet; see Pipeline > Weekly discovery (Claude). Set DISCOVERY_WORKFLOW_ENABLED=1 to turn the Workflow back on." }, 410);
+        }
         const city = url.searchParams.get("city");
         const instance = await env.EVENT_DISCOVERY_WORKFLOW.create(
           city ? { params: { city } } : {}
         );
         return json({ startedAt: new Date().toISOString(), instanceId: instance.id, city: city || "(auto-picked)" });
+      }
+      if (url.pathname === "/api/discovery-runs" && request.method === "GET") {
+        return await handleDiscoveryRuns(env);
       }
       if (url.pathname === "/api/discovery-status" && request.method === "GET") {
         const instanceId = url.searchParams.get("id");

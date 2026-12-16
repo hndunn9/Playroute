@@ -77,6 +77,23 @@ keep reads proportional to traffic:
 - Gyms and businesses: list drop-in events only, not membership programming.
 - Athletic Adventures has a Frederick address but is always listed as **Erie**.
 
+## Event discovery (LLM)
+- **The paid `EventDiscoveryWorkflow` LLM step is switched off** (2026-12-16, API credits ran out). Code is kept;
+  `DISCOVERY_WORKFLOW_ENABLED=1` (Worker var) turns it back on. `/api/run-discovery` returns 410 while it's off.
+  It never had a cron; it only ran from the old admin button.
+- Discovery now runs **weekly in Claude Duet** (Sunday evening MT), following
+  `/mnt/project-files/playroute/discovery-guide.md`. It writes straight to D1, **only into `pending_events`**:
+  `source_id` = the `llm_discovery_weekly` row (id 86), `dedup_key` prefix `llm_discovery_weekly:`, plus one
+  `job_runs` row per run (`job_name` `llm_discovery_weekly`, details JSON: `started_at`, `cities`, `found`,
+  `queued`, `duplicate`, `skipped`, `queued_ids`; found must equal the other three). It also stamps `last_run_at`
+  on the per-city `llm_discovery_<city>` rows it covered (they drive the city rotation).
+- Admin: Pipeline > "Weekly discovery (Claude)" (`/api/discovery-runs`) checks each run's counts against the review
+  queue and that every live event from source 86 came from an approved Review item. Review cards from it carry a
+  "Weekly discovery (Claude)" label (matched on the dedup_key prefix).
+- D1 has no per-table permissions, so the guard is a trigger: `trg_events_weekly_discovery_via_review` refuses an
+  `events` row with `source_id = 86` unless a pending row of that source has its `dedup_key` in `libcal_event_id`
+  (what approval writes). See `migrations/2026-12-16-weekly-discovery-claude.sql`.
+
 ## Sources (`scrape_sources`)
 - `mode='auto'` sources need a runner in `SOURCE_RUNNERS[source_key]`.
   `mode='manual'` sources are hand-entered and tracked for freshness via
