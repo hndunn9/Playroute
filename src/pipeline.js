@@ -723,7 +723,39 @@ async function ingestCandidate(env, sourceRow, ev, reviewCtx = null) {
     ev.season_start ?? null, ev.season_end ?? null
   ).run();
 
-  return { queued: res.meta.changes > 0, severity: finalSeverity, issues };
+  // A second candidate with the same dedup key in one run (or a row another run just wrote)
+  // hits ON CONFLICT and inserts nothing. Report it as already-seen so run counts still add up.
+  if (!(res.meta.changes > 0)) return { queued: false, reason: "already-seen" };
+  if (reviewCtx && reviewCtx.existingKeys) reviewCtx.existingKeys.add(dedupKey);
+  return { queued: true, severity: finalSeverity, issues };
+}
+
+// Run-summary buckets. Every candidate lands in exactly one, so found always equals their sum
+// (a reason nobody mapped yet goes to "other" instead of vanishing from the admin's Run summary).
+const RUN_BUCKETS = ["queued", "skippedDuplicate", "alreadySeen", "skippedByReview", "blockedInvalid", "filtered", "other"];
+const REASON_BUCKET = {
+  "duplicate-in-events": "skippedDuplicate",
+  "already-seen": "alreadySeen",
+  "blocked-by-validation": "blockedInvalid",
+  "skipped-by-rule": "skippedByReview",
+  "skipped-learned": "skippedByReview",
+  "filtered": "filtered"
+};
+function emptyRunCounts() {
+  const c = { warnings: 0, filteredBy: {} };
+  for (const b of RUN_BUCKETS) c[b] = 0;
+  return c;
+}
+function tallyIngestResult(counts, result) {
+  if (result && result.queued) {
+    counts.queued++;
+    if (result.severity === "warn") counts.warnings++;
+    return counts;
+  }
+  const bucket = (result && REASON_BUCKET[result.reason]) || "other";
+  counts[bucket]++;
+  if (bucket === "filtered" && result.filter) counts.filteredBy[result.filter] = (counts.filteredBy[result.filter] || 0) + 1;
+  return counts;
 }
 
 // Registered by index.js: sourceKey -> async fn(env, sourceRow) -> array of
@@ -795,24 +827,15 @@ async function runSources(env, { cadence = null, sourceKey = null } = {}) {
       }
       const reviewCtx = (await loadReviewContext(env, source)) || {};
       Object.assign(reviewCtx, await preloadIngestIndex(env, source, candidates));
-      let queued = 0, skippedDuplicate = 0, blockedInvalid = 0, warnings = 0, skippedByReview = 0, filtered = 0, alreadySeen = 0;
+      const counts = emptyRunCounts();
       for (const ev of candidates) {
-        const result = await ingestCandidate(env, source, ev, reviewCtx);
-        if (result.reason === "duplicate-in-events") { skippedDuplicate++; continue; }
-        if (result.reason === "already-seen") { alreadySeen++; continue; }
-        if (result.reason === "blocked-by-validation") { blockedInvalid++; continue; }
-        if (result.reason === "skipped-by-rule" || result.reason === "skipped-learned") { skippedByReview++; continue; }
-        if (result.reason === "filtered") { filtered++; continue; }
-        if (result.queued) {
-          queued++;
-          if (result.severity === "warn") warnings++;
-        }
+        tallyIngestResult(counts, await ingestCandidate(env, source, ev, reviewCtx));
       }
       await flushRuleHits(env, reviewCtx);
       await env.DB.prepare(
         `UPDATE scrape_sources SET last_run_at = CURRENT_TIMESTAMP, last_run_status = 'ok', last_error = NULL, last_found = ? WHERE id = ?`
       ).bind(candidates.length, source.id).run();
-      summary.push({ source: source.source_key, status: "ok", found: candidates.length, queued, skippedDuplicate, blockedInvalid, skippedByReview, filtered, alreadySeen, warnings });
+      summary.push({ source: source.source_key, status: "ok", found: candidates.length, ...counts });
     } catch (e) {
       await env.DB.prepare(
         `UPDATE scrape_sources SET last_run_at = CURRENT_TIMESTAMP, last_run_status = 'error', last_error = ? WHERE id = ?`
@@ -823,4 +846,4 @@ async function runSources(env, { cadence = null, sourceKey = null } = {}) {
   return summary;
 }
 
-export { verifiableLinkedEvent, REJECT_REASONS, looseTitleMatch, looksCancelled, stripDateSuffix, sameSlotTitle, sameSlotDuplicate, recurringCoversDate, coveredByRecurring, preloadIngestIndex, checkDuplicateRiskIndexed, titleKey, contentFilter, decodeEntities, loadReviewContext, applyReviewHistory, validateCandidate, buildStableDedupKey, checkDuplicateRisk, ingestCandidate, runSources, SOURCE_RUNNERS, VALID_CATEGORIES, VALID_COSTS };
+export { RUN_BUCKETS, emptyRunCounts, tallyIngestResult, verifiableLinkedEvent, REJECT_REASONS, looseTitleMatch, looksCancelled, stripDateSuffix, sameSlotTitle, sameSlotDuplicate, recurringCoversDate, coveredByRecurring, preloadIngestIndex, checkDuplicateRiskIndexed, titleKey, contentFilter, decodeEntities, loadReviewContext, applyReviewHistory, validateCandidate, buildStableDedupKey, checkDuplicateRisk, ingestCandidate, runSources, SOURCE_RUNNERS, VALID_CATEGORIES, VALID_COSTS };

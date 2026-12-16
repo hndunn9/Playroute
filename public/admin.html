@@ -666,6 +666,32 @@ async function runAllSourcesAndRefresh(){
   loadPendingEvents();
 }
 
+// One line per outcome so found always equals the parts listed under it (one line each reads
+// better than a long dot-joined row in a phone alert). Queued always shows; other buckets show
+// only when nonzero, and any gap left by an older Worker shows as "not counted".
+const RUN_SUMMARY_LABELS = [
+  ['queued', 'queued new for review'],
+  ['skippedDuplicate', 'already live'],
+  ['alreadySeen', 'already in your review queue or reviewed before'],
+  ['skippedByReview', 'skipped from your past rejections'],
+  ['blockedInvalid', 'blocked (missing or invalid details)'],
+  ['filtered', 'filtered out (cancelled, not for kids, etc.)'],
+  ['other', 'other outcome'],
+];
+function runSummaryText(r){
+  const found = r.found ?? 0;
+  const lines = [`✅ Found ${found}`];
+  let counted = 0;
+  for (const [k, label] of RUN_SUMMARY_LABELS){
+    const n = r[k] ?? 0;
+    counted += n;
+    if (n || k === 'queued') lines.push(`• ${n} ${label}`);
+  }
+  if (found > counted) lines.push(`• ${found - counted} not counted`);
+  if (r.warnings) lines.push(`(${r.warnings} of the queued have warnings)`);
+  return lines.join('\n');
+}
+
 // Runs a single source in its own Worker invocation and shows a one-line
 // result under that row, then refreshes the list and review queue.
 async function runOneSource(key, btn){
@@ -678,7 +704,7 @@ async function runOneSource(key, btn){
     const r = (data.results || [])[0] || {};
     const ok = res.ok && r.status === 'ok';
     const msg = ok
-      ? `✅ Found ${r.found ?? 0} · queued ${r.queued ?? 0} new · ${r.skippedDuplicate ?? 0} already live · ${r.skippedByReview ?? 0} skipped from your past rejections · ${r.blockedInvalid ?? 0} blocked`
+      ? runSummaryText(r)
       : `❌ ${r.error || data.error || (res.ok ? 'No result came back for this source (it may be paused).' : 'HTTP ' + res.status)}`;
     alert(`${key}\n\n${msg}`);
   }catch(err){
