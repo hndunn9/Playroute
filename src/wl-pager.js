@@ -18,6 +18,12 @@
 // exist inside the page, so we can't pass a live function).
 // buttons: [{ text, disabled }] in DOM order. The current page is the
 // numbered button that is disabled (or aria-current).
+// Week heading in a WellnessLiving week view, either form:
+//   "Dec 13, 2026 - Dec 19, 2026"   (older widget, Raising Parents)
+//   "Dec 13 – 19, 2026"             (2026-12 redesign, Louisville Community Yoga)
+//   "Dec 27, 2026 – Jan 2, 2027"    (redesign, week across months)
+export const WL_WEEK_RANGE = /[A-Z][a-z]{2,8}\.?\s+\d{1,2},?\s*(\d{4})?\s*[-\u2013\u2014]\s*([A-Z][a-z]{2,8}\.?\s+)?\d{1,2},\s*\d{4}/;
+
 export const WL_PICK_NEXT_PAGE_SRC = `function pickNextPage(buttons) {
   var current = null, max = 0, currentAt = -1;
   for (var i = 0; i < buttons.length; i++) {
