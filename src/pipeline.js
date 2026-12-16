@@ -738,7 +738,8 @@ const SOURCE_RUNNERS = {};
 // does). Every result funnels through ingestCandidate; nothing here ever
 // writes to `events` directly. Stamps last_run_at/last_status/last_error/
 // last_found on scrape_sources for each source it touches.
-const QUIET_OK_SOURCES = new Set(["nedtogo", "downtown_longmont", "fit4mom_nmd", "erie_kids_club"]);
+// my_nature_lab: a quiet month (no special events, Story Time matches the rows) is normal; its runner throws on a redesign.
+const QUIET_OK_SOURCES = new Set(["nedtogo", "downtown_longmont", "fit4mom_nmd", "erie_kids_club", "my_nature_lab"]);
 
 // Sources whose runner only emits dated events. Their weekly classes are
 // hand-entered rows linked to the same source_id, so a feed that never lists
@@ -767,6 +768,15 @@ async function runSources(env, { cadence = null, sourceKey = null } = {}) {
   ).bind(...binds).all();
 
   const summary = [];
+  if (sourceKey && sources.length === 0) {
+    // A Run on a paused or manual source used to come back empty, and the admin showed "HTTP 200".
+    const row = await env.DB.prepare(`SELECT mode, enabled FROM scrape_sources WHERE source_key = ?`).bind(sourceKey).first();
+    const why = !row ? "no scrape_sources row with this key"
+      : row.enabled !== 1 ? "source is paused (enabled = 0), so it doesn't run; re-enable it in scrape_sources"
+      : `source mode is '${row.mode}', not 'auto'`;
+    summary.push({ source: sourceKey, status: "error", error: `Not run: ${why}` });
+    return summary;
+  }
   for (const source of sources) {
     const runner = SOURCE_RUNNERS[source.source_key];
     if (!runner) {

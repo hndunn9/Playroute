@@ -679,7 +679,7 @@ async function runOneSource(key, btn){
     const ok = res.ok && r.status === 'ok';
     const msg = ok
       ? `✅ Found ${r.found ?? 0} · queued ${r.queued ?? 0} new · ${r.skippedDuplicate ?? 0} already live · ${r.skippedByReview ?? 0} skipped from your past rejections · ${r.blockedInvalid ?? 0} blocked`
-      : `❌ ${r.error || data.error || ('HTTP ' + res.status)}`;
+      : `❌ ${r.error || data.error || (res.ok ? 'No result came back for this source (it may be paused).' : 'HTTP ' + res.status)}`;
     alert(`${key}\n\n${msg}`);
   }catch(err){
     alert(`${key}\n\n❌ ${err.message}`);
