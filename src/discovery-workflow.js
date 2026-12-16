@@ -25,7 +25,16 @@
 
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { ingestCandidate, validateCandidate, loadReviewContext, REJECT_REASONS } from "./pipeline.js";
-import { CATEGORIES, DISCOVERY_SYSTEM_PROMPT, passesQueueBar } from "./discovery-rules.js";
+import { CATEGORIES, DISCOVERY_SYSTEM_PROMPT, passesQueueBar, WEEKLY_DISCOVERY_KEY } from "./discovery-rules.js";
+
+// SWITCHED OFF 2026-12-16: the Anthropic API account behind this ran out of
+// credits, and discovery moved to a weekly Claude Duet run that writes to
+// pending_events itself (see WEEKLY_DISCOVERY_KEY in discovery-rules.js).
+// The code is kept. Set the Worker variable DISCOVERY_WORKFLOW_ENABLED = "1"
+// to turn the paid LLM step back on; until then a run makes no API call.
+export function discoveryWorkflowEnabled(env) {
+  return !!env && env.DISCOVERY_WORKFLOW_ENABLED === "1";
+}
 
 // Sonnet 5.5 (2026-10): ~60% cheaper per token than Opus 5 now that each run
 // reads full pages via web_fetch, which multiplies input tokens.
@@ -74,10 +83,10 @@ async function fetchUpcomingTitles(env, city) {
 async function pickNextCity(env) {
   const row = await env.DB.prepare(
     `SELECT id, city FROM scrape_sources
-     WHERE source_key LIKE 'llm_discovery_%' AND enabled = 1
+     WHERE source_key LIKE 'llm_discovery_%' AND source_key != ? AND enabled = 1
      ORDER BY (last_run_at IS NOT NULL), last_run_at ASC
      LIMIT 1`
-  ).first();
+  ).bind(WEEKLY_DISCOVERY_KEY).first();
   return row; // { id, city } or null if none registered/enabled
 }
 
@@ -244,6 +253,9 @@ Find family/kids events and programs in this city that are not already listed, f
 
 export class EventDiscoveryWorkflow extends WorkflowEntrypoint {
   async run(event, step) {
+    if (!discoveryWorkflowEnabled(this.env)) {
+      return { skipped: true, reason: "Paid LLM discovery is switched off (DISCOVERY_WORKFLOW_ENABLED is not \"1\"). Discovery runs weekly in Claude Duet instead." };
+    }
     const target = await step.do("pick-city", async () => {
       const forcedCity = event.payload && event.payload.city;
       if (forcedCity) {

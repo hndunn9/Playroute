@@ -421,28 +421,12 @@
     <button class="secondary" onclick="runAllSourcesAndRefresh()">Run all sources now</button>
     <div class="result" id="sourcesResult"></div>
   </div>
-  <div class="card">
-    <h2>🔍 LLM event discovery (new, untested)</h2>
-    <p>Uses Claude with live web search to find family activity providers NOT already in Playroute, one city at a time. Different from the scrapers above -- this is genuine discovery, not re-scraping a known page. Still funnels into the same review queue below (source shows as "LLM Discovery"). <strong>First runs should be treated as a trial</strong> -- check the actual pending items by hand before trusting this on autopilot.</p>
-    <p style="font-size:12px;color:#7A6650;">Runs in the background (can take a couple minutes -- live search + LLM call). Leave city blank to auto-pick whichever's gone longest without a check.</p>
-    <select id="discoveryCitySelect">
-      <option value="">Auto-pick next city</option>
-      <option value="Boulder">Boulder</option>
-      <option value="Longmont">Longmont</option>
-      <option value="Erie">Erie</option>
-      <option value="Lafayette">Lafayette</option>
-      <option value="Louisville">Louisville</option>
-      <option value="Westminster">Westminster</option>
-      <option value="Superior">Superior</option>
-      <option value="Broomfield">Broomfield</option>
-      <option value="Arvada">Arvada</option>
-    </select>
-    <button class="secondary" onclick="runDiscovery()">Start discovery run</button>
-    <div class="result" id="discoveryResult"></div>
-    <div id="discoveryStatusWrap" style="display:none;margin-top:10px;">
-      <button class="secondary" onclick="checkDiscoveryStatus()">Check status</button>
-      <div class="result" id="discoveryStatusResult"></div>
-    </div>
+  <div class="card" id="weeklyDiscoveryCard">
+    <h2>🤖 Weekly discovery (Claude)</h2>
+    <p>Every Sunday evening, Claude searches for new family events and adds them to the <strong>Review queue only</strong>. Nothing goes live until you approve it. Items it adds carry a “Weekly discovery (Claude)” label in Review.</p>
+    <button class="secondary" onclick="loadWeeklyDiscovery()">Refresh</button>
+    <div id="weeklyDiscoveryOutput" style="margin-top:12px;"></div>
+  </div>
   </div>
     </div>
   </section>
@@ -617,42 +601,51 @@
 </div>
 
 <script>
-async function runDiscovery(){
-  const city = document.getElementById('discoveryCitySelect').value;
-  const path = '/api/run-discovery' + (city ? `?city=${encodeURIComponent(city)}` : '');
-  const el = document.getElementById('discoveryResult');
-  el.className = 'result show loading';
-  el.textContent = 'Starting…';
+// Weekly discovery (Claude): one card in Pipeline. Loads on view open and on
+// Refresh only (no polling). Checks each run's own counts against the review
+// queue, and that every live event from this source came through an approval.
+function wdTime(t){ return t ? new Date(String(t).replace(' ','T')+'Z').toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : ''; }
+async function loadWeeklyDiscovery(){
+  const out = document.getElementById('weeklyDiscoveryOutput');
+  out.innerHTML = '<div class="result show loading">Loading…</div>';
   try{
-    const res = await fetch(path, {method:'POST'});
-    const data = await res.json();
-    el.className = 'result show ' + (res.ok ? 'ok' : 'err');
-    el.textContent = JSON.stringify(data, null, 2);
-    if(res.ok && data.instanceId){
-      document.getElementById('discoveryStatusWrap').style.display = 'block';
-      window._lastDiscoveryInstanceId = data.instanceId;
-    }
+    const res = await fetch('/api/discovery-runs');
+    const d = await res.json();
+    if(!res.ok) throw new Error(d.error || ('HTTP '+res.status));
+    if(!d.configured){ out.innerHTML = '<div class="pending-empty">Not set up yet: no scrape_sources row with key llm_discovery_weekly.</div>'; return; }
+    const okLive = d.live.untraced === 0;
+    const guard = d.guardInstalled === true ? '✅ Database guard on: a discovery event can only go live through an approval'
+      : d.guardInstalled === false ? '⚠️ Database guard missing (trigger trg_events_weekly_discovery_via_review)' : 'Database guard: couldn’t check';
+    const head = `
+      <div class="breakdown">
+        <div class="breakdown-row"><span>${okLive ? '✅' : '⛔'} Live events from discovery</span><strong>${d.live.total}, ${okLive ? 'all approved by you' : d.live.untraced + ' NOT from an approval'}</strong></div>
+        <div class="breakdown-row"><span>Waiting in Review</span><strong>${d.review.pending}</strong></div>
+        <div class="breakdown-row"><span>Approved · Rejected</span><strong>${d.review.approved} · ${d.review.rejected}</strong></div>
+        <div class="breakdown-row" style="font-size:12px;"><span>${guard}</span></div>
+        ${d.workflowEnabled ? '<div class="breakdown-row" style="font-size:12px;"><span>⚠️ The old paid Workflow is switched back on (DISCOVERY_WORKFLOW_ENABLED=1)</span></div>' : ''}
+      </div>`;
+    const runs = (d.runs || []).map(r => {
+      const icon = r.status === 'error' ? '❌' : r.ok ? '✅' : '⚠️';
+      const counts = `${r.found} found = ${r.queued} queued + ${r.duplicate} duplicate + ${r.skipped} skipped`;
+      const check = r.pending_in_window == null ? '' :
+        `<div class="src-sub">Review queue got ${r.pending_in_window} from this run${r.pending_in_window === r.queued ? ' (matches)' : ''} · live events added meanwhile: ${r.live_in_window}${r.live_in_window ? ' (your approvals during the run count here)' : ''}</div>`;
+      const probs = r.problems.length ? `<div class="src-err">${r.problems.map(escapeHtml).join('<br>')}</div>` : '';
+      const err = r.error ? `<div class="src-err">${escapeHtml(r.error)}</div>` : '';
+      return `<div class="src-row">
+        <div class="src-name">${icon} ${escapeHtml(wdTime(r.finished_at))}</div>
+        <div class="src-sub">${escapeHtml(r.cities.join(', ') || 'no cities listed')}</div>
+        <div class="src-sub">${escapeHtml(counts)}</div>
+        ${check}${probs}${err}
+      </div>`;
+    }).join('') || '<div class="pending-empty">No weekly runs yet.</div>';
+    out.innerHTML = head + `<div class="breakdown" style="margin-top:12px;"><strong>Recent runs</strong>${runs}</div>`;
   }catch(err){
-    el.className = 'result show err';
-    el.textContent = 'Error: ' + err.message;
+    out.innerHTML = `<div class="result show err">Error: ${escapeHtml(err.message)}</div>`;
   }
 }
-
-async function checkDiscoveryStatus(){
-  const id = window._lastDiscoveryInstanceId;
-  const el = document.getElementById('discoveryStatusResult');
-  if(!id){ el.textContent = 'No run started yet this session.'; return; }
-  el.className = 'result show loading';
-  el.textContent = 'Checking…';
-  try{
-    const res = await fetch(`/api/discovery-status?id=${encodeURIComponent(id)}`);
-    const data = await res.json();
-    el.className = 'result show ' + (res.ok ? 'ok' : 'err');
-    el.textContent = JSON.stringify(data, null, 2);
-  }catch(err){
-    el.className = 'result show err';
-    el.textContent = 'Error: ' + err.message;
-  }
+function weeklyDiscoveryTag(item){
+  return String(item.dedup_key||'').startsWith('llm_discovery_weekly:')
+    ? ' <span class="ab-sig" style="color:#245E7A;">🤖 Weekly discovery (Claude)</span>' : '';
 }
 
 async function runAllSourcesAndRefresh(){
@@ -1374,7 +1367,7 @@ function groupCard(gid, g){
   const dates = g.map(x => x.event_date).filter(Boolean).sort();
   const blocked = g.filter(x => x.severity === 'error').length;
   return `<div class="pending-item" id="pending-${gid}" style="border-left:3px solid #245E7A;padding-left:11px;">
-    <div class="pending-title">${escapeHtml(first.title)} &nbsp; <span class="ab-sig" style="color:#245E7A;">${g.length} dates</span></div>
+    <div class="pending-title">${escapeHtml(first.title)} &nbsp; <span class="ab-sig" style="color:#245E7A;">${g.length} dates</span>${weeklyDiscoveryTag(first)}</div>
     <div class="pending-meta">${escapeHtml(first.city||'')} ${first.source?'· '+escapeHtml(first.source):''} ${first.display_time?'· '+escapeHtml(first.display_time):''}</div>
     <div class="pending-meta">${dates.length ? dates.map(shortDate).join(', ') : escapeHtml(first.day_of_week||'')}</div>
     ${first.note?`<div class="pending-note">${escapeHtml(first.note).slice(0,220)}</div>`:''}
@@ -1415,7 +1408,7 @@ async function decideGroup(gid, action, reason){
 function singleCard(item){
   return `
       <div class="pending-item" id="pending-${item.id}" ${item.change_type?`style="border-left:3px solid #B2555A;padding-left:11px;"`:''}>
-        <div class="pending-title">${item.change_type?'<span style="color:#B2555A;">⚠ '+(item.change_type==='cancelled'?'POSSIBLE CANCELLATION':'TIME CHANGED')+'</span> — ':''}${escapeHtml(item.title)} &nbsp; ${severityBadge(item)}</div>
+        <div class="pending-title">${item.change_type?'<span style="color:#B2555A;">⚠ '+(item.change_type==='cancelled'?'POSSIBLE CANCELLATION':'TIME CHANGED')+'</span> — ':''}${escapeHtml(item.title)} &nbsp; ${severityBadge(item)}${weeklyDiscoveryTag(item)}</div>
         <div class="pending-meta">${escapeHtml(item.city||'')} ${item.source?'· '+escapeHtml(item.source):''} ${item.day_of_week?'· '+escapeHtml(item.day_of_week):''} ${item.display_time?'· '+escapeHtml(item.display_time):''} ${dateLabel(item)}</div>
         ${item.note?`<div class="pending-note">${escapeHtml(item.note).slice(0,220)}</div>`:''}
         ${validationReasons(item)}
@@ -1795,7 +1788,7 @@ const viewLoaded = {};
 // minutes server-side; Today's Refresh button bypasses that cache.
 const VIEW_LOADERS = {
   review: () => { loadPendingEvents(); loadReviewFeedback(); checkPendingDuplicates(); },
-  pipeline: () => { loadSources(); loadFreshness(); },
+  pipeline: () => { loadSources(); loadFreshness(); loadWeeklyDiscovery(); },
   growth: () => { loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
   experiments: () => loadRecExperiment(),
   content: () => loadPlaygroundsForPhoto(),

@@ -120,3 +120,54 @@ export function passesQueueBar(ev) {
   }
   return { passes: reasons.length === 0, reasons };
 }
+
+// ── Weekly discovery (Claude), 2026-12 ───────────────────────────────────
+// The paid Workflow LLM step ran out of API credits, so discovery moved to a
+// weekly Claude Duet run that writes straight to D1 (guide:
+// /mnt/project-files/playroute/discovery-guide.md). It inserts ONLY into
+// pending_events, with source_id = the scrape_sources row keyed
+// WEEKLY_DISCOVERY_KEY and dedup_key starting "llm_discovery_weekly:", and
+// records one job_runs row per run (job_name WEEKLY_DISCOVERY_JOB) whose
+// details JSON carries the counts the admin Pipeline card shows.
+export const WEEKLY_DISCOVERY_KEY = "llm_discovery_weekly";
+export const WEEKLY_DISCOVERY_JOB = "llm_discovery_weekly";
+export const WEEKLY_DISCOVERY_DEDUP_PREFIX = "llm_discovery_weekly:";
+// D1 trigger on `events` that refuses a row with this source's source_id unless
+// a pending_events row of the same source carries its dedup_key (the approval path).
+export const WEEKLY_DISCOVERY_GUARD_TRIGGER = "trg_events_weekly_discovery_via_review";
+
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+// One job_runs row -> what the admin shows. Counts must add up:
+// found = queued + duplicate + skipped. Bad JSON shows as an error run, never a crash.
+export function summarizeDiscoveryRun(row) {
+  let d = {};
+  try { d = row && row.details ? JSON.parse(row.details) : {}; } catch { d = { error: "details is not valid JSON" }; }
+  if (!d || typeof d !== "object" || Array.isArray(d)) d = { error: "details is not a JSON object" };
+  const found = num(d.found), queued = num(d.queued), duplicate = num(d.duplicate), skipped = num(d.skipped);
+  return {
+    id: row ? row.id : null,
+    status: row ? row.status : null,
+    started_at: d.started_at || null,
+    finished_at: (row && row.ran_at) || null,
+    cities: Array.isArray(d.cities) ? d.cities.map(String) : [],
+    found, queued, duplicate, skipped,
+    adds_up: found === queued + duplicate + skipped,
+    queued_ids: Array.isArray(d.queued_ids) ? d.queued_ids.filter((x) => Number.isInteger(x)) : [],
+    live_event_writes: num(d.live_event_writes),
+    skipped_reasons: d.skipped_reasons && typeof d.skipped_reasons === "object" ? d.skipped_reasons : {},
+    error: d.error ? String(d.error).slice(0, 300) : null
+  };
+}
+
+// Checks a run's own report against what the database shows for its time window.
+// pendingInWindow: pending_events rows from this source discovered during the run.
+// liveInWindow: rows added to `events` (by anything) during the run.
+export function auditDiscoveryRun(summary, { pendingInWindow = null, liveInWindow = null } = {}) {
+  const problems = [];
+  if (!summary.adds_up) problems.push(`counts don't add up: found ${summary.found}, but queued + duplicate + skipped = ${summary.queued + summary.duplicate + summary.skipped}`);
+  if (pendingInWindow != null && pendingInWindow !== summary.queued) problems.push(`reported ${summary.queued} queued, but the review queue got ${pendingInWindow} rows from this run`);
+  if (summary.live_event_writes > 0) problems.push(`run reported ${summary.live_event_writes} writes to live events`);
+  if (!summary.started_at) problems.push("no started_at, so the run can't be checked against the database");
+  return { ...summary, pending_in_window: pendingInWindow, live_in_window: liveInWindow, ok: problems.length === 0, problems };
+}
