@@ -184,9 +184,11 @@ keep reads proportional to traffic:
   Flow: `/scrape` finds the widget iframe, `/markdown` renders it (networkidle0 + 5 s wait;
   studios with `pageWeeks` instead inject `wlWeekPagerScript` to click through that many weeks
   in the same call and capture each, reporting problems on a `PAGER:` line; list widgets with numbered
-  pages set `pageList` (max pages) and inject `wlListPagerScript` from `src/wl-pager.js`. Louisville
-  Community Yoga's workshops list is 5 cards a page, 7 pages on 2026-11-21; reading only page 1 missed
-  most of it and made live series look cancelled),
+  pages set `pageList` (max pages) and inject `wlListPagerScript` from `src/wl-pager.js`, which waits for a
+  clock time, so it only works where list cards show times. WellnessLiving's 2026-12 redesign dropped times
+  from list cards, so Louisville Community Yoga now reads its week-view `/schedule/` page instead. Week
+  headings come in two forms ("Dec 13, 2026 - Dec 19, 2026" and "Dec 13 – 19, 2026"); `WL_WEEK_RANGE`
+  in `src/wl-pager.js` must match both),
   then Claude (`WL_EXTRACT_MODEL`, needs `ANTHROPIC_API_KEY`) extracts sessions with today's
   date, because the widget's week headings omit the year. If the key is missing or the Claude
   call fails (e.g. low credit balance), it falls back to Cloudflare's model

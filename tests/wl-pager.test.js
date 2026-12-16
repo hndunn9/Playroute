@@ -96,3 +96,13 @@ test("pager script clicks through every page and captures each", async () => {
   assert.match(output, /=== PAGE 2 of 3 ===\nCard on page 2/);
   assert.match(output, /=== PAGE 3 of 3 ===\nCard on page 3/);
 });
+
+test("week heading regex: old and redesigned WellnessLiving formats", async () => {
+  const { WL_WEEK_RANGE } = await import("../src/wl-pager.js");
+  for (const t of ["Dec 13, 2026 - Dec 19, 2026", "Dec 13 – 19, 2026", "Dec 27, 2026 – Jan 2, 2027", "Nov 29 – Dec 5, 2026"]) {
+    assert.ok(WL_WEEK_RANGE.test(t), t);
+  }
+  for (const t of ["Wed, Dec 16, 2026 (Today)", "9:15 AM - 10:00 AM", "Jan 6"]) {
+    assert.ok(!WL_WEEK_RANGE.test(t), t);
+  }
+});

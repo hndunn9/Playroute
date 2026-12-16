@@ -10,7 +10,7 @@ export { EventDiscoveryWorkflow } from "./discovery-workflow.js";
 import { SCRAPE_HORIZON_DAYS, scrapeWindow, inScrapeWindow, occurrenceWithinDays } from "./scrape-horizon.js";
 import { cleanSourceForDisplay, selectDigestDays } from "./digest-rules.js";
 import { responseText, repairReplacementChars } from "./text-decode.js";
-import { wlListPagerScript, wlSections } from "./wl-pager.js";
+import { wlListPagerScript, wlSections, WL_WEEK_RANGE } from "./wl-pager.js";
 import { cleanEventDescription, mentionsFee, jrCleanTitle } from "./event-text.js";
 import { parseSessionSlots, expandToSessions, isWideWindow, wideListingCoversSession } from "./session-slots.js";
 import { museumKeep, museumNote, tribeTiming, mapBcParksEvent, BC_PARKS_API } from "./tribe-sources.js";
@@ -2172,15 +2172,18 @@ SOURCE_RUNNERS.warrior_playground = async (env) => runWellnessLivingStudio(env, 
 // here (valid dates/times, family keyword filter) before they're queued.
 const WELLNESSLIVING_STUDIOS = {
   louisville_community_yoga: {
-    url: "https://louisvillecommunityyoga.com/workshops/",
+    // WellnessLiving's 2026-12 redesign dropped session times from the
+    // workshops list (cards show only a date range), so the list pager waited
+    // for a time that never came. Read the week-view schedule instead, which
+    // lists every session with its time.
+    url: "https://louisvillecommunityyoga.com/schedule/",
     source: "Louisville Community Yoga",
     city: "Louisville",
-    familyOnly: true, // mostly adult workshops -- keep only kid/caregiver ones
+    familyOnly: true, // mostly adult classes -- keep only kid/caregiver ones
     linkFallback: "https://louisvillecommunityyoga.com/workshops/",
-    // The workshops widget is a list of 5 cards per page with numbered
-    // pagination (7 pages on 2026-11-21). Reading only page 1 missed most
-    // upcoming family classes, so click through up to this many pages.
-    pageList: 12
+    pageWeeks: 5,
+    maxTokens: 8000,
+    extractHint: "The schedule is mostly adult classes. List only sessions for babies, toddlers, kids, families, or a parent or caregiver with their child (for example Baby + Me, Toddler + Me, Mother & Baby). Keep each description under 80 characters."
   },
   raising_parents: {
     url: "https://raisingparentsco.com/calendar",
@@ -2407,7 +2410,7 @@ async function runWellnessLivingStudio(env, key) {
 function wlWeekPagerScript(weeks) {
   return `(async function () {
   var WEEKS = ${Number(weeks) || 1};
-  var RANGE = /[A-Z][a-z]{2,8}\\.?\\s+\\d{1,2},?\\s*(\\d{4})?\\s*[-\\u2013\\u2014]\\s*[A-Z][a-z]{2,8}\\.?\\s+\\d{1,2},\\s*\\d{4}/;
+  var RANGE = ${WL_WEEK_RANGE};
   var NEXT = /next|forward|right|\\u203a|\\u00bb|\\u2192|chevron-r|arrow-r/i;
   var PREV = /prev|back|left|\\u2039|\\u00ab|\\u2190|chevron-l|arrow-l/i;
   var deadline = Date.now() + 48000;
