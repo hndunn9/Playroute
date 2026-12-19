@@ -2772,7 +2772,16 @@ SOURCE_RUNNERS.louisville_community_yoga = async (env) => runWellnessLivingStudi
 SOURCE_RUNNERS.raising_parents = async () => {
   throw new Error("Raising Parents now runs as a weekly Claude Duet task, not in the Worker (no API credits). See job_runs 'raising_parents_weekly' for its runs.");
 };
-SOURCE_RUNNERS.little_grove = async (env) => runWellnessLivingStudio(env, "little_grove");
+// 2026-12-19: Little Grove moved to a weekly Claude Duet task, like Raising
+// Parents. The Worker's Claude extraction failed once the Anthropic API credits
+// ran out and the Cloudflare AI fallback read 0 sessions. The Duet task reads the
+// Sawyer calendar in a browser and inserts only into pending_events (dedup_key
+// "duet:little_grove:...", job_runs "little_grove_weekly"). scrape_sources row 80
+// is mode 'manual', so cron and verification skip it; this guard stops an admin
+// Run from spending API credits by mistake.
+SOURCE_RUNNERS.little_grove = async () => {
+  throw new Error("Little Grove now runs as a weekly Claude Duet task, not in the Worker (no API credits). See job_runs 'little_grove_weekly' for its runs.");
+};
 
 
 
