@@ -663,6 +663,7 @@ async function loadWeeklyDiscovery(){
 function weeklyDiscoveryTag(item){
   const k = String(item.dedup_key||'');
   if(k.startsWith('admin_manual:')) return ' <span class="ab-sig added-tag">✍️ Added by you</span>';
+  if(k.startsWith('duet:raising_parents:')) return ' <span class="ab-sig" style="color:#245E7A;">🤖 Weekly Raising Parents check (Claude)</span>';
   return k.startsWith('llm_discovery_weekly:')
     ? ' <span class="ab-sig" style="color:#245E7A;">🤖 Weekly discovery (Claude)</span>' : '';
 }

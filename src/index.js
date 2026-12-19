@@ -2761,7 +2761,17 @@ async function scrapeWellnessLivingStudio(env, key, stage = {}) {
   return out;
 }
 SOURCE_RUNNERS.louisville_community_yoga = async (env) => runWellnessLivingStudio(env, "louisville_community_yoga");
-SOURCE_RUNNERS.raising_parents = async (env) => runWellnessLivingStudio(env, "raising_parents");
+// 2026-12-18: Raising Parents moved to a weekly Claude Duet task (guide:
+// raising-parents-guide.md in the project files). Its widget needs an LLM to
+// read, and the Worker's Claude extraction stopped when the Anthropic API
+// credits ran out (the Cloudflare AI fallback read 0 sessions). The Duet task
+// reads the calendar in a browser and inserts only into pending_events
+// (dedup_key "duet:raising_parents:...", job_runs "raising_parents_weekly").
+// scrape_sources row 53 is mode 'manual', so cron and verification skip it;
+// this guard stops an admin Run from spending API credits by mistake.
+SOURCE_RUNNERS.raising_parents = async () => {
+  throw new Error("Raising Parents now runs as a weekly Claude Duet task, not in the Worker (no API credits). See job_runs 'raising_parents_weekly' for its runs.");
+};
 SOURCE_RUNNERS.little_grove = async (env) => runWellnessLivingStudio(env, "little_grove");
 
 
