@@ -2760,7 +2760,16 @@ async function scrapeWellnessLivingStudio(env, key, stage = {}) {
   }
   return out;
 }
-SOURCE_RUNNERS.louisville_community_yoga = async (env) => runWellnessLivingStudio(env, "louisville_community_yoga");
+// 2026-12-21: Louisville Community Yoga moved to a weekly Claude Duet task, like
+// Raising Parents and Little Grove. The Dec 20 run rendered the schedule (PR 146
+// works) but Claude extraction failed for lack of Anthropic API credits and the
+// Cloudflare AI fallback read 0 sessions. The Duet task reads the schedule in a
+// browser and inserts only into pending_events (dedup_key
+// "duet:louisville_community_yoga:...", job_runs "louisville_community_yoga_weekly").
+// This guard stops a cron or admin Run from spending API credits.
+SOURCE_RUNNERS.louisville_community_yoga = async () => {
+  throw new Error("Louisville Community Yoga now runs as a weekly Claude Duet task, not in the Worker (no API credits). See job_runs 'louisville_community_yoga_weekly' for its runs.");
+};
 // 2026-12-18: Raising Parents moved to a weekly Claude Duet task (guide:
 // raising-parents-guide.md in the project files). Its widget needs an LLM to
 // read, and the Worker's Claude extraction stopped when the Anthropic API
