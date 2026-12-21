@@ -778,7 +778,9 @@ const QUIET_OK_SOURCES = new Set(["nedtogo", "downtown_longmont", "fit4mom_nmd",
 // them can't say they were cancelled. FIT4MOM NMD's Stroller Strides / Strides
 // 360 rows were flagged "Possibly cancelled" after every monthly run (Dec 2026),
 // and a dated "...Stroller Strides + Playgroup" listing could falsely match a weekly row.
-const DATED_ONLY_VERIFY_SOURCES = new Set(["fit4mom_nmd"]);
+// My Nature Lab's Story Time rows are hand-kept too; its Story Time review item (day Sunday) once matched
+// the Sunday row and left Friday flagged "Possibly cancelled" (2026-12-20).
+const DATED_ONLY_VERIFY_SOURCES = new Set(["fit4mom_nmd", "my_nature_lab"]);
 // True when source verification should judge this linked live event against the feed.
 function verifiableLinkedEvent(sourceKey, ev, horizon) {
   if (DATED_ONLY_VERIFY_SOURCES.has(sourceKey) && ev.recurrence !== "dated") return false;

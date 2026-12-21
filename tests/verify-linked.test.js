@@ -19,3 +19,9 @@ test("other sources keep verifying weekly rows", () => {
   assert.equal(verifiableLinkedEvent("westminster_library", weekly, "2027-01-25"), true);
   assert.equal(verifiableLinkedEvent("westminster_library", dated, null), true);
 });
+
+test("My Nature Lab's hand-kept weekly Story Time rows are never judged against the feed", () => {
+  const weekly = { recurrence: "weekly", day_of_week: "Friday", title: "Story Time" };
+  assert.equal(verifiableLinkedEvent("my_nature_lab", weekly, null), false);
+  assert.equal(verifiableLinkedEvent("my_nature_lab", { recurrence: "dated", event_date: "2027-01-10" }, "2027-01-10"), true);
+});
