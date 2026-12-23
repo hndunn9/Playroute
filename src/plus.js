@@ -23,7 +23,7 @@ import { noticePhase, PLUS_START_DATE } from "./plus-notice.js";
 // Optional: PLUS_TEST_EMAILS (comma list allowed to use test checkout after launch).
 // Email codes go out through the existing Resend setup (RESEND_API_KEY, DIGEST_FROM).
 
-export const PLUS_PUBLIC = false;
+export const PLUS_PUBLIC = true;
 export const PLUS_FREE_DAYS = 1; // days past today that stay free: 1 = today and tomorrow (owner, 2026-12-22)
 export const PLUS_PRICE_LABEL = "$20/year";
 // Shown before purchase (Colorado requires the renewal terms up front).

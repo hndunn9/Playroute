@@ -3059,7 +3059,7 @@ function recordAffinity(meta){
      ?ff_plus=plus  the member view (no sign-in)
      ?ff_plus=1     the real flow: email code, test checkout (no charge), member view
    With the flag off and no param, nothing extra is fetched. */
-const FEATURE_PLUS_ENABLED = false;
+const FEATURE_PLUS_ENABLED = true;
 const PLUS_FREE_DAYS = 1; // days past today that stay free; keep in sync with src/plus.js
 let plusState = null;   // /api/plus/me payload once known
 let plusLocked = null;  // {count, from} from /api/events headers (non-members)
@@ -3122,7 +3122,7 @@ function plusDecide(ro){
 }
 // ── Advance notice (src/plus-notice.js). null = nothing shows. Keep both dates in sync.
 //    Preview the card and the sheet any time with ?ff_plus_notice=1
-const PLUS_START_DATE = null; // "YYYY-MM-DD", Mountain time
+const PLUS_START_DATE = "2027-03-01"; // "YYYY-MM-DD", Mountain time
 const PLUS_TRIAL_DAYS = 7;    // every new visitor's free first week (owner, 2026-12-22)
 const PLUS_NOTICE_DAYS = 14;  // the least warning anyone already using Playroute gets
 const PLUS_NOTICE_KEY = "pr_plusNotice"; // {start, seen: first shown (ms), a: early card closed, b: last-week card closed}
