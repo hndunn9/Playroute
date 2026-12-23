@@ -213,3 +213,11 @@ test("locked counts are split by area", () => {
   const a = P.plusLockedByArea([ev("A", "Erie"), ev("B", "Denver"), ev("C", "Boulder")]);
   assert.deepEqual([a.boulder.n, a.denver.n, a.all.n], [2, 1, 3]);
 });
+
+test("free means today and tomorrow, in Mountain time", async () => {
+  const { occurrenceWithinDays } = await import("../src/scrape-horizon.js");
+  const now = new Date("2026-12-23T05:30:00Z"); // Tue Dec 22, 10:30 PM in Colorado
+  const list = ["2026-12-22T17:00:00Z", "2026-12-24T02:00:00Z", "2026-12-24T17:00:00Z", "2026-12-27T17:00:00Z"].map((occurrence, id) => ({ id, title: "E" + id, occurrence }));
+  const { free, locked } = P.splitFreeWindow(list, now, occurrenceWithinDays);
+  assert.deepEqual([free.map((e) => e.id), locked.map((e) => e.id)], [[0, 1], [2, 3]]);
+});

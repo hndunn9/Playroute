@@ -2670,6 +2670,13 @@ function widenTimeframeEmptyState(){
   const cur = WHEN_WIDTH[activeWhen] ?? 4;
   const labels = Object.fromEntries(dateRangeOptions().map(o=>[o.id,o.label]));
   const pool = events.filter(passesFilters).filter(ev=>ev.occurrence);
+  // Free visitors only have today and tomorrow loaded: say so, rather than "nothing on".
+  if(plusGateOn() && !plusIsMember()){
+    const n = pool.length;
+    const btn = n ? `<br><button type="button" class="empty-widen-btn" onclick="widenWhen('week')">Show ${n} event${n===1?'':'s'} today and tomorrow</button>` : "";
+    if(activeWhen==="weekend") return emptyStateHTML("The weekend isn't open yet", `Each day opens up free the day before, so Saturday opens on Friday.${btn}`);
+    return emptyStateHTML("No trail markers this way", n ? `Nothing matches for ${labels[activeWhen].toLowerCase()}.${btn}` : "Nothing today or tomorrow matches these filters. Try another city or category.");
+  }
   for(const id of ["weekend","week","twoweeks","all"]){
     if(WHEN_WIDTH[id] <= cur) continue;
     const n = pool.filter(ev=>inDateRange(ev.occurrence,id)).length;
@@ -3022,7 +3029,7 @@ function recordAffinity(meta){
 // live on the real site without editing code each time, and without any
 // regular visitor seeing it while it's still being evaluated.
 /* ── PLAYROUTE PLUS ──
-   Free: the next 7 days. Plus ($20/year): everything ahead. OFF for everyone
+   Free: today and tomorrow. Plus ($20/year): everything ahead. OFF for everyone
    until FEATURE_PLUS_ENABLED is true (flip PLUS_PUBLIC in src/plus.js in the
    same PR). Previews, one page load each, no code change:
      ?ff_plus=free  the free tier as a non-member sees it
@@ -3030,7 +3037,7 @@ function recordAffinity(meta){
      ?ff_plus=1     the real flow: email code, test checkout (no charge), member view
    With the flag off and no param, nothing extra is fetched. */
 const FEATURE_PLUS_ENABLED = false;
-const PLUS_FREE_DAYS = 7;
+const PLUS_FREE_DAYS = 1; // days past today that stay free; keep in sync with src/plus.js
 let plusState = null;   // /api/plus/me payload once known
 let plusLocked = null;  // {count, from} from /api/events headers (non-members)
 let plusEmail = "";     // email typed in the sheet, for the code step
@@ -3040,12 +3047,12 @@ function plusPreview(){
   try{ const v = new URLSearchParams(location.search).get("ff_plus"); return ["free","plus","1"].includes(v) ? v : null; }catch(e){ return null; }
 }
 // plusAvailable: Plus exists on this page load (sign-in, member view).
-// plusGateOn: THIS visitor gets the 7-day limit. Decided in loadPlus from the
+// plusGateOn: THIS visitor sees only the free days. Decided in loadPlus from the
 // server's rollout setting; if that can't be read, nobody is limited.
 function plusAvailable(){ return FEATURE_PLUS_ENABLED || !!plusPreview(); }
 let plusGated = false;
 function plusGateOn(){ return !!plusPreview() || (FEATURE_PLUS_ENABLED && plusGated); }
-let plusListTrimmed = false; // the server already sent only the free week
+let plusListTrimmed = false; // the server already sent only the free days
 let plusLoadFailed = false;  // couldn't check the membership, or load a member's events
 // New-visitor pilot: a browser rolls once and keeps its answer. Anyone who had
 // used Playroute before the pilot (saved data or the first-seen cookie) is
@@ -3075,7 +3082,7 @@ function eventsQuery(){
   if(plusAvailable()){ const id = new URLSearchParams(location.search).get("event"); if(id) q.set("event", id); }
   const s = q.toString(); return s ? "?"+s : "";
 }
-// What's past the free week, for the area being viewed.
+// What's past the free days, for the area being viewed.
 function plusLockedNow(){
   if(!plusLocked) return null;
   const a = (hasDenverMetroData() && plusLocked[activeRegion]) || plusLocked.all;
@@ -3087,11 +3094,11 @@ function readPlusLockedHeaders(res){
   try{ plusLocked = JSON.parse(decodeURIComponent(res.headers.get("X-Plus-Locked-Areas") || "")) || null; }catch(e){}
   plusListTrimmed = !!plusLocked;
 }
-// Pilot visitors: the full list arrived, so trim it here to the free week.
+// Pilot visitors: the full list arrived, so trim it here to the free days.
 function plusTrimToFree(){
   const keepId = new URLSearchParams(location.search).get("event");
   const free = [], locked = [];
-  events.forEach(e=>{ (!e.occurrence || String(e.id)===keepId || inDateRange(e.occurrence,"week") ? free : locked).push(e); });
+  events.forEach(e=>{ (!e.occurrence || String(e.id)===keepId || inDateRange(e.occurrence,"today") || inDateRange(e.occurrence,"tomorrow") ? free : locked).push(e); });
   const area = (rows)=>{
     const seen = new Set(), sample = [];
     for(const e of rows){ const k=(e.title||"").toLowerCase(); if(seen.has(k)) continue; seen.add(k); sample.push({t:e.title, d:plusFmtDay(e.occurrence), c:e.city||""}); if(sample.length===3) break; }
@@ -3144,7 +3151,7 @@ function plusFmtDay(iso){
   const d = new Date(iso); if(isNaN(d)) return "";
   return d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
 }
-function plusRangeLocked(id){ return plusGateOn() && !plusIsMember() && (id==="twoweeks" || id==="all"); }
+function plusRangeLocked(id){ return plusGateOn() && !plusIsMember() && (["week","twoweeks","all"].includes(id) || (id==="weekend" && new Date().getDay()!==6)); } // on Saturday the whole weekend is free
 
 // Upsell / member card at the end of the feed, in the standard .sp-card style.
 function buildPlusCard(){
@@ -3153,7 +3160,7 @@ function buildPlusCard(){
   card.className = "sp-card sp-solo sp-item plus-card";
   if(plusLoadFailed){
     card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
-      <div class="sp-text">We couldn't load events past this week. If you're a member, nothing has changed on your account.</div>
+      <div class="sp-text">We couldn't load events past tomorrow. If you're a member, nothing has changed on your account.</div>
       <button type="button" class="sp-btn" onclick="this.disabled=true;plusRefreshFeed()">Try again</button></div>`;
     return card;
   }
@@ -3172,8 +3179,8 @@ function buildPlusCard(){
   const more = plusLockedNow();
   if(!more) return null;
   const from = plusFmtDay(more.from);
-  const lead = activeSearch ? `Search covers the next ${PLUS_FREE_DAYS} days. ` : "";
-  card.innerHTML = `<div class="sp-body"><div class="sp-label">Past this week</div>
+  const lead = activeSearch ? `Search covers today and tomorrow. ` : "";
+  card.innerHTML = `<div class="sp-body"><div class="sp-label">After tomorrow</div>
     <div class="sp-text">${lead}<b>${more.count} more event${more.count===1?" is":"s are"}</b> posted${from?` from ${escapeHtml(from)} on`:""}.</div>
     <button type="button" class="sp-btn" onclick="openPlusSheet('pitch','feed_card')">See them with Plus</button></div>`;
   if(!buildPlusCard._seen){ buildPlusCard._seen = true; plusGa("plus_gate_view",{locked_count:more.count}); }
@@ -3214,7 +3221,7 @@ function plusPreviewLine(){ return plusPreview() ? `<p class="plus-fine">Preview
 const PLUS_MARK_CAL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>';
 const PLUS_MARK_MAIL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>';
 function plusRow(mark, text){ return `<div class="plus-row"><div class="plus-mark" aria-hidden="true">${mark}</div><div class="plus-body"><p class="plus-text">${text}</p></div></div>`; }
-// A few real events past the free week (from the X-Plus-Locked-Sample header).
+// A few real events past the free days.
 function plusAheadList(){
   const now = plusLockedNow();
   const sample = now ? now.sample : [];
@@ -3231,13 +3238,13 @@ function renderPlusStep(step, msg, isErr){
   let html = "", focusSel = null;
   const signedIn = plusState && plusState.signed_in && plusPreview()!=="free";
   if(step==="pitch" || (step==="email" && !signedIn)){
-    // One step: what's past this week, then the email field right there.
-    title.textContent = "See past this week";
+    // One step: what's past tomorrow, then the email field right there.
+    title.textContent = "See past tomorrow";
     const now = plusLockedNow(), n = now ? now.count : 0;
     const from = now && now.from ? plusFmtDay(now.from) : "";
     html = plusRow(PLUS_MARK_CAL, n
-        ? `The free calendar covers the next ${PLUS_FREE_DAYS} days. <b>${n} more events</b> are already posted${from?` from ${escapeHtml(from)} on`:""}. Plus opens them up for $20 a year.`
-        : `The free calendar covers the next ${PLUS_FREE_DAYS} days. Plus opens up everything after that for $20 a year.`)
+        ? `The free calendar covers today and tomorrow. <b>${n} more events</b> are already posted${from?` from ${escapeHtml(from)} on`:""}. Plus opens them up for $20 a year.`
+        : `The free calendar covers today and tomorrow. Plus opens up everything after that for $20 a year.`)
       + plusAheadList()
       + `<form class="plus-form" onsubmit="event.preventDefault();plusSendCode()">
           <input id="plusEmailInput" type="email" placeholder="you@email.com" aria-label="Email address" autocomplete="email" required value="${escapeHtml(plusEmail)}">
@@ -3265,7 +3272,7 @@ function renderPlusStep(step, msg, isErr){
         <div class="plus-actions">${stripeToo?`<button type="button" class="plus-later" onclick="plusCheckout('stripe')">Use Stripe test mode</button>`:""}<button type="button" class="plus-later" onclick="plusSignOut()">Sign out</button></div>${plusPreviewLine()}`;
   } else if(step==="welcome"){
     title.textContent = "You're all set";
-    html = plusRow(PLUS_MARK_CAL, `Everything past this week is in your feed now. You'll stay signed in on this device.`)
+    html = plusRow(PLUS_MARK_CAL, `Everything past tomorrow is in your feed now. You'll stay signed in on this device.`)
       + `${note}<button type="button" class="plus-go" onclick="plusSeeAhead()">Show me</button>${plusPreviewLine()}`;
   } else if(step==="confirming"){
     // Paid, but not confirmed yet. Never offer to buy again from here.
@@ -3786,7 +3793,7 @@ function init(){
   document.getElementById("holidayFilters").hidden = !showHoliday;
   if(showHoliday) renderChips("holidayFilters",[{id:"all",label:"Everything"},{id:"holiday",label:"🎅 Santa & holiday fun"}],activeHoliday?"holiday":"all",(v)=>{ga('filter_change',{filter_type:'holiday',filter_value:v});activeHoliday=v==="holiday";saveFilterPrefs();renderAll();});
   renderChips("whenFilters",dateRangeOptions(),activeWhen,(v)=>{ga('filter_change',{filter_type:'when',filter_value:v});activeWhen=v;saveFilterPrefs();renderAll();if(plusRangeLocked(v)) openPlusSheet('pitch','when_chip');});
-  // Plus gate: mark the ranges that reach past the free week.
+  // Plus gate: mark the ranges that reach past the free days.
   if(plusGateOn() && !plusIsMember()) document.querySelectorAll("#whenFilters .chip").forEach((chip,i)=>{
     const o = dateRangeOptions()[i];
     if(o && plusRangeLocked(o.id)){ const m = document.createElement("span"); m.className = "plus-chip-mark"; m.textContent = "✦"; m.setAttribute("aria-label","Plus"); chip.appendChild(m); }

@@ -1,6 +1,6 @@
 import { adminAuthorized } from "./admin-auth.js";
 import { DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
-// Playroute Plus: free = the next 7 days, Plus ($20/year) = everything ahead.
+// Playroute Plus: free = today and tomorrow, Plus ($20/year) = everything ahead.
 //
 // Feature-flagged. While PLUS_PUBLIC is false nothing changes for visitors;
 // three preview modes turn the gate on for one page load:
@@ -14,7 +14,7 @@ import { DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
 // purchase made before launch can't become a free membership after it.
 // Launch = flip PLUS_PUBLIC here and FEATURE_PLUS_ENABLED in public/index.html.
 // That alone locks nothing: the PLUS_ROLLOUT Worker variable decides who gets
-// the 7-day limit (see plusRollout), so it can be raised or stopped from the
+// the free-window limit (see plusRollout), so it can be raised or stopped from the
 // Cloudflare dashboard without a deploy.
 //
 // Secrets (only for real Stripe): STRIPE_SECRET_KEY (sk_test_... to test),
@@ -23,7 +23,7 @@ import { DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
 // Email codes go out through the existing Resend setup (RESEND_API_KEY, DIGEST_FROM).
 
 export const PLUS_PUBLIC = false;
-export const PLUS_FREE_DAYS = 7;
+export const PLUS_FREE_DAYS = 1; // days past today that stay free: 1 = today and tomorrow (owner, 2026-12-22)
 export const PLUS_PRICE_LABEL = "$20/year";
 // Shown before purchase (Colorado requires the renewal terms up front).
 export const RENEWAL_TERMS = "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.";
@@ -58,7 +58,7 @@ export const gateOn = (mode) => mode !== "off";
 export function stripeReady(env) {
   return /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY || "") && !!env.STRIPE_PRICE_ID && !!env.STRIPE_WEBHOOK_SECRET;
 }
-// Who gets the 7-day limit once PLUS_PUBLIC is on. PLUS_ROLLOUT (Worker var):
+// Who gets the free-window limit once PLUS_PUBLIC is on. PLUS_ROLLOUT (Worker var):
 //   unset / "off"  nobody, and new checkouts are closed (the stop switch; members keep Plus)
 //   "1".."100"     that share of NEW visitors; everyone who had already used Playroute keeps it all
 //   "all"          everyone

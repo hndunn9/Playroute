@@ -431,10 +431,10 @@ keep reads proportional to traffic:
   GA4 Pick events carry `card_variant` (compare feed engagement by `experiment_impression` there). The partner page
   shows both formats. Its terms name **Playroute LLC** and say clicks and conversions aren't
   guaranteed. Don't add copy there that promises a fixed spot or format.
-- **Playroute Plus** (Dec 2026, `src/plus.js`, **feature-flagged off**): free = next 7 days (`PLUS_FREE_DAYS`), Plus
+- **Playroute Plus** (Dec 2026, `src/plus.js`, **feature-flagged off**): free = today and tomorrow (`PLUS_FREE_DAYS` = 1 day past today, in src/plus.js and public/index.html; owner, 2026-12-22, was 7 days), Plus
   ($20/year) = the rest of the 90-day list. Launch = flip `PLUS_PUBLIC` (src/plus.js) and `FEATURE_PLUS_ENABLED`
   (public/index.html) in one PR, **which still locks nothing**: the `PLUS_ROLLOUT` Worker variable (Cloudflare dashboard, no deploy) decides who
-  gets the 7-day limit (`plusRollout`). Unset/`off` = nobody and checkout closed (stop switch; members keep Plus); `1`–`100` = that % of
+  gets the limit (`plusRollout`). Unset/`off` = nobody and checkout closed (stop switch; members keep Plus); `1`–`100` = that % of
   NEW visitors (localStorage `pr_plusPilot`; anyone who used Playroute before is never limited); `all` = everyone. It stays off unless a
   live Stripe key, price and webhook secret are all set. In a pilot `/api/events` stays whole and the app trims it (`plusTrimToFree`);
   only `all` trims on the server. If `/api/plus/me` fails in a pilot, nobody is limited. In the app, `plusAvailable()` = Plus exists,
@@ -444,6 +444,7 @@ keep reads proportional to traffic:
   Gate: `/api/events` stays one public edge-cached list; gated, it returns only the free window plus `X-Plus-Locked`
   (count) and `X-Plus-Locked-Areas` (count, first date and titles per area) headers, and keeps `?event=<id>` (shared links always open). Members get the rest
   from `/api/plus/events` (private, not cached). Never make `/api/events` vary by cookie: the edge cache would leak it.
+  The day pages (`/this-weekend`, `/tomorrow`) and the Sunday email are not limited by Plus.
   Sign-in: HttpOnly `pr_sess` cookie, 400 days, renewed at most monthly (one write); D1 stores only sha256 hashes.
   Visitors without the cookie cost no extra reads. Codes: 15 min, 5 tries, 5 per email per hour. The magic link GET
   shows a button and signs in on POST (email scanners pre-open links).
