@@ -1,0 +1,59 @@
+// A stand-in for the parts of Stripe's API that src/plus.js calls.
+export function fakeStripe() {
+  const s = { customers: {}, subs: {}, sessions: {}, idem: {}, down: false, n: 0 };
+  const yearOut = () => Math.floor(Date.now() / 1000) + 365 * 86400;
+  s.sub = (id, status, customer, user) => (s.subs[id] = {
+    id, status, customer, metadata: { user_id: String(user) },
+    items: { data: [{ current_period_end: yearOut(), price: { unit_amount: 2000 } }] }
+  });
+  s.pay = (csId) => {
+    const c = s.sessions[csId];
+    if (c.status !== "open") throw new Error("session not open");
+    const id = `sub_${++s.n}`;
+    s.sub(id, "active", c.customer, c.client_reference_id);
+    Object.assign(c, { status: "complete", payment_status: "paid", subscription: id });
+    return id;
+  };
+  s.fetch = async (u, o = {}) => {
+    const url = new URL(u), path = url.pathname.replace("/v1/", "");
+    const body = o.body ? new URLSearchParams(String(o.body)) : null;
+    if (s.down) return Response.json({ error: { message: "down" } }, { status: 500 });
+    const missing = () => Response.json({ error: { message: "No such object", code: "resource_missing" } }, { status: 404 });
+    const key = o.headers?.["Idempotency-Key"];
+    if (key && s.idem[key]) return Response.json(s.idem[key]);
+    const [head, id2, id3] = path.split("/");
+    const forCustomer = (x) => x.customer === url.searchParams.get("customer");
+    let out;
+    if (path === "customers") {
+      const id = `cus_${++s.n}`;
+      out = s.customers[id] = { id, email: body.get("email") };
+    } else if (head === "customers") {
+      out = s.customers[id2];
+    } else if (path === "subscriptions") {
+      out = { data: Object.values(s.subs).filter(forCustomer) };
+    } else if (head === "subscriptions") {
+      out = s.subs[id2];
+      if (out && body?.has("cancel_at_period_end")) out.cancel_at_period_end = body.get("cancel_at_period_end") === "true";
+    } else if (path === "checkout/sessions" && body) {
+      const id = `cs_test_${++s.n}`;
+      out = s.sessions[id] = {
+        id, status: "open", payment_status: "unpaid", livemode: false,
+        url: `${s.payUrl || "https://checkout.stripe.com"}/${id}`,
+        customer: body.get("customer"), client_reference_id: body.get("client_reference_id"),
+        success_url: body.get("success_url"), cancel_url: body.get("cancel_url")
+      };
+    } else if (path === "checkout/sessions") {
+      out = { data: Object.values(s.sessions).filter((x) => x.status === "open" && forCustomer(x)) };
+    } else if (head === "checkout") {
+      out = s.sessions[id3];
+    } else if (path === "billing_portal/sessions") {
+      out = { url: "https://billing.stripe.com/x" };
+    } else {
+      throw new Error("unexpected Stripe call " + path);
+    }
+    if (!out) return missing();
+    if (key) s.idem[key] = out;
+    return Response.json(out);
+  };
+  return s;
+}

@@ -794,6 +794,7 @@ main{
 .plus-go{width:100%;margin-top:16px;}
 .plus-form button[disabled],.plus-go[disabled]{opacity:.6;cursor:wait;}
 .plus-fine{font-size:11.5px;line-height:1.45;color:var(--ink-soft);margin:8px 0 0;}
+.plus-fine a{color:var(--sky);}
 .plus-actions{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;}
 .plus-later{font:inherit;font-size:12.5px;font-weight:500;color:var(--ink-soft);background:none;border:0;padding:8px 0;min-height:36px;cursor:pointer;}
 .plus-msg{font-size:12.5px;line-height:1.45;color:var(--ink-soft);margin:8px 0 0;}
@@ -1743,6 +1744,7 @@ const ICONS = {
 
 async function loadData(){
   const picksLoad = loadPicks();
+  startPlusMe(); // no-op while Plus is off
   try{
     const [eventsRes, pgRes, hikesRes] = await Promise.all([
       fetch(`${API_BASE}/api/events${eventsQuery()}`),
@@ -3037,7 +3039,28 @@ function plusPreview(){
   if(FEATURE_PLUS_ENABLED) return null;
   try{ const v = new URLSearchParams(location.search).get("ff_plus"); return ["free","plus","1"].includes(v) ? v : null; }catch(e){ return null; }
 }
-function plusGateOn(){ return FEATURE_PLUS_ENABLED || !!plusPreview(); }
+// plusAvailable: Plus exists on this page load (sign-in, member view).
+// plusGateOn: THIS visitor gets the 7-day limit. Decided in loadPlus from the
+// server's rollout setting; if that can't be read, nobody is limited.
+function plusAvailable(){ return FEATURE_PLUS_ENABLED || !!plusPreview(); }
+let plusGated = false;
+function plusGateOn(){ return !!plusPreview() || (FEATURE_PLUS_ENABLED && plusGated); }
+let plusListTrimmed = false; // the server already sent only the free week
+let plusLoadFailed = false;  // couldn't check the membership, or load a member's events
+// New-visitor pilot: a browser rolls once and keeps its answer. Anyone who had
+// used Playroute before the pilot (saved data or the first-seen cookie) is
+// never limited by it.
+function plusPilotGated(pct){
+  try{
+    let a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null");
+    if(!a){
+      const seen = window.__prHadLocal || /(?:^|; )pr_fs=/.test(document.cookie);
+      a = {n: seen ? 0 : 1, r: Math.floor(Math.random()*100)};
+      localStorage.setItem("pr_plusPilot", JSON.stringify(a));
+    }
+    return a.n === 1 && a.r < pct;
+  }catch(e){ return false; }
+}
 function plusIsMember(){ return !!(plusState && plusState.plus); }
 function plusQS(){ const p = plusPreview(); return p ? `ff_plus=${p}` : ""; }
 // API calls that change state run the real flow even from the free preview.
@@ -3049,37 +3072,72 @@ function eventsQuery(){
   const q = new URLSearchParams();
   if(isDenverPreview()) q.set("ff_denver","1");
   const p = plusPreview(); if(p) q.set("ff_plus", p);
-  if(plusGateOn()){ const id = new URLSearchParams(location.search).get("event"); if(id) q.set("event", id); }
+  if(plusAvailable()){ const id = new URLSearchParams(location.search).get("event"); if(id) q.set("event", id); }
   const s = q.toString(); return s ? "?"+s : "";
 }
-function readPlusLockedHeaders(res){
-  if(!plusGateOn()) return;
-  const n = Number(res.headers.get("X-Plus-Locked"));
-  let sample = [];
-  try{ sample = JSON.parse(decodeURIComponent(res.headers.get("X-Plus-Locked-Sample") || "")) || []; }catch(e){}
-  plusLocked = Number.isFinite(n) && n > 0 ? {count:n, from:res.headers.get("X-Plus-Locked-From") || null, sample:Array.isArray(sample)?sample.slice(0,3):[]} : null;
+// What's past the free week, for the area being viewed.
+function plusLockedNow(){
+  if(!plusLocked) return null;
+  const a = (hasDenverMetroData() && plusLocked[activeRegion]) || plusLocked.all;
+  return a && a.n ? {count:a.n, from:a.from||null, sample:(a.sample||[]).slice(0,3)} : null;
 }
+function readPlusLockedHeaders(res){
+  plusListTrimmed = false; plusLocked = null;
+  if(!plusAvailable()) return;
+  try{ plusLocked = JSON.parse(decodeURIComponent(res.headers.get("X-Plus-Locked-Areas") || "")) || null; }catch(e){}
+  plusListTrimmed = !!plusLocked;
+}
+// Pilot visitors: the full list arrived, so trim it here to the free week.
+function plusTrimToFree(){
+  const keepId = new URLSearchParams(location.search).get("event");
+  const free = [], locked = [];
+  events.forEach(e=>{ (!e.occurrence || String(e.id)===keepId || inDateRange(e.occurrence,"week") ? free : locked).push(e); });
+  const area = (rows)=>{
+    const seen = new Set(), sample = [];
+    for(const e of rows){ const k=(e.title||"").toLowerCase(); if(seen.has(k)) continue; seen.add(k); sample.push({t:e.title, d:plusFmtDay(e.occurrence), c:e.city||""}); if(sample.length===3) break; }
+    return {n:rows.length, from:rows.length?rows[0].occurrence:"", sample};
+  };
+  plusLocked = {boulder:area(locked.filter(e=>regionOf(e.city)==="boulder")), denver:area(locked.filter(e=>regionOf(e.city)==="denver")), all:area(locked)};
+  events = free;
+}
+async function plusFetch(path, ms){
+  const ctl = new AbortController(), t = setTimeout(()=>ctl.abort(), ms);
+  try{ return await fetch(path, {credentials:"same-origin", signal:ctl.signal}); } finally { clearTimeout(t); }
+}
+let plusMePending = null;
+let plusConfirm = null; // ok | pending | signed_out, on the way back from Stripe
+// Asked alongside the events so Plus adds no wait of its own to the page.
+function startPlusMe(){
+  if(!plusAvailable() || (plusPreview() && plusPreview()!=="1")) return;
+  const cs = new URLSearchParams(location.search).get("checkout") || plusCheckoutId;
+  const q = plusApiQS() + (cs ? `${plusApiQS()?"&":"?"}checkout=${encodeURIComponent(cs)}` : "");
+  plusMePending = plusFetch(`${API_BASE}/api/plus/me${q}`, cs ? 12000 : 4000).then(r=>r.ok ? r.json() : null).catch(()=>null);
+}
+let plusCheckoutId = null;
 // After the free list loads: who is this, and (members) the rest of the list.
 async function loadPlus(){
-  if(!plusGateOn()) return;
+  if(!plusAvailable()) return;
   const p = plusPreview();
   if(p === "plus"){ plusState = {plus:true, signed_in:true, mode:"preview-plus", price:"$20/year", status:"active"}; plusLocked = null; return; }
   if(p === "free"){ plusState = {plus:false, signed_in:false, mode:"preview-free", price:"$20/year"}; return; }
-  try{
-    const r = await fetch(`${API_BASE}/api/plus/me${plusApiQS()}`, {credentials:"same-origin"});
-    plusState = await r.json();
-  }catch(e){ plusState = null; }
+  if(!plusMePending) startPlusMe();
+  plusState = await plusMePending; plusMePending = null;
+  plusLoadFailed = !plusState && plusListTrimmed;
+  plusConfirm = (plusState && plusState.confirm) || null;
+  const ro = (plusState && plusState.rollout) || {stage:"off"};
+  plusGated = plusListTrimmed || ro.stage==="all" || (ro.stage==="pilot" && plusPilotGated(ro.pct));
   if(plusIsMember()){
-    try{
-      const r = await fetch(`${API_BASE}/api/plus/events${plusApiQS()}`, {credentials:"same-origin"});
-      if(r.ok){
+    if(plusListTrimmed){
+      try{
+        const r = await plusFetch(`${API_BASE}/api/plus/events${plusApiQS()}`, 12000);
+        if(!r.ok) throw new Error("HTTP "+r.status);
         const more = await r.json();
         const have = new Set(events.map(e=>String(e.id)));
         events = events.concat(more.filter(e=>!have.has(String(e.id))));
         plusLocked = null;
-      }
-    }catch(e){}
-  }
+      }catch(e){ plusLoadFailed = true; }
+    }
+  } else if(plusGated && !plusListTrimmed && plusState) plusTrimToFree();
 }
 function plusFmtDay(iso){
   if(!iso) return "";
@@ -3090,22 +3148,35 @@ function plusRangeLocked(id){ return plusGateOn() && !plusIsMember() && (id==="t
 
 // Upsell / member card at the end of the feed, in the standard .sp-card style.
 function buildPlusCard(){
-  if(!plusGateOn() || !plusState && !plusPreview()) return null;
+  if(!plusAvailable() || !(plusGateOn() || plusIsMember())) return null;
   const card = document.createElement("div");
   card.className = "sp-card sp-solo sp-item plus-card";
+  if(plusLoadFailed){
+    card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
+      <div class="sp-text">We couldn't load events past this week. If you're a member, nothing has changed on your account.</div>
+      <button type="button" class="sp-btn" onclick="this.disabled=true;plusRefreshFeed()">Try again</button></div>`;
+    return card;
+  }
+  if(plusIsMember() && plusState.status==="past_due"){
+    card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
+      <div class="sp-text">Your renewal payment didn't go through. Update your card to keep Plus.</div>
+      <button type="button" class="sp-btn" onclick="plusManage()">Update card</button></div>`;
+    return card;
+  }
   if(plusIsMember()){
     card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
       <div class="sp-text">You're a member. Every upcoming event is in your feed.</div>
       <button type="button" class="sp-btn" onclick="openPlusSheet('account','member_card')">Manage membership</button></div>`;
     return card;
   }
-  if(!plusLocked) return null;
-  const from = plusFmtDay(plusLocked.from);
+  const more = plusLockedNow();
+  if(!more) return null;
+  const from = plusFmtDay(more.from);
   const lead = activeSearch ? `Search covers the next ${PLUS_FREE_DAYS} days. ` : "";
   card.innerHTML = `<div class="sp-body"><div class="sp-label">Past this week</div>
-    <div class="sp-text">${lead}<b>${plusLocked.count} more event${plusLocked.count===1?" is":"s are"}</b> posted${from?` from ${escapeHtml(from)} on`:""}.</div>
+    <div class="sp-text">${lead}<b>${more.count} more event${more.count===1?" is":"s are"}</b> posted${from?` from ${escapeHtml(from)} on`:""}.</div>
     <button type="button" class="sp-btn" onclick="openPlusSheet('pitch','feed_card')">See them with Plus</button></div>`;
-  if(!buildPlusCard._seen){ buildPlusCard._seen = true; plusGa("plus_gate_view",{locked_count:plusLocked.count}); }
+  if(!buildPlusCard._seen){ buildPlusCard._seen = true; plusGa("plus_gate_view",{locked_count:more.count}); }
   return card;
 }
 
@@ -3145,9 +3216,10 @@ const PLUS_MARK_MAIL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="no
 function plusRow(mark, text){ return `<div class="plus-row"><div class="plus-mark" aria-hidden="true">${mark}</div><div class="plus-body"><p class="plus-text">${text}</p></div></div>`; }
 // A few real events past the free week (from the X-Plus-Locked-Sample header).
 function plusAheadList(){
-  const sample = (plusLocked && plusLocked.sample) || [];
+  const now = plusLockedNow();
+  const sample = now ? now.sample : [];
   if(!sample.length) return "";
-  const rest = plusLocked.count - sample.length;
+  const rest = now.count - sample.length;
   return `<ul class="plus-ahead">${sample.map(e=>`<li><span class="when">${escapeHtml(e.d||"")}</span><span>${escapeHtml(e.t||"")}${e.c?` <span class="more">· ${escapeHtml(e.c)}</span>`:""}</span></li>`).join("")}
     ${rest>0?`<li><span class="when"></span><span class="more">and ${rest} more</span></li>`:""}</ul>`;
 }
@@ -3161,8 +3233,8 @@ function renderPlusStep(step, msg, isErr){
   if(step==="pitch" || (step==="email" && !signedIn)){
     // One step: what's past this week, then the email field right there.
     title.textContent = "See past this week";
-    const n = plusLocked ? plusLocked.count : 0;
-    const from = plusLocked && plusLocked.from ? plusFmtDay(plusLocked.from) : "";
+    const now = plusLockedNow(), n = now ? now.count : 0;
+    const from = now && now.from ? plusFmtDay(now.from) : "";
     html = plusRow(PLUS_MARK_CAL, n
         ? `The free calendar covers the next ${PLUS_FREE_DAYS} days. <b>${n} more events</b> are already posted${from?` from ${escapeHtml(from)} on`:""}. Plus opens them up for $20 a year.`
         : `The free calendar covers the next ${PLUS_FREE_DAYS} days. Plus opens up everything after that for $20 a year.`)
@@ -3195,10 +3267,15 @@ function renderPlusStep(step, msg, isErr){
     title.textContent = "You're all set";
     html = plusRow(PLUS_MARK_CAL, `Everything past this week is in your feed now. You'll stay signed in on this device.`)
       + `${note}<button type="button" class="plus-go" onclick="plusSeeAhead()">Show me</button>${plusPreviewLine()}`;
+  } else if(step==="confirming"){
+    // Paid, but not confirmed yet. Never offer to buy again from here.
+    title.textContent = "Finishing up";
+    html = plusRow(PLUS_MARK_CAL, `Your payment is still being confirmed. It usually takes a few seconds. You don't need to pay again.`)
+      + `${note}<button type="button" class="plus-go" id="plusRecheckBtn" onclick="plusRecheck()">Check again</button>`;
   } else if(step==="account"){
     title.textContent = "Playroute Plus";
     const s = plusState || {};
-    const status = s.plus ? "Active" : (s.status ? s.status.replace(/_/g," ") : "Not a member");
+    const status = s.plus ? (s.status==="past_due" ? "Payment failed" : s.auto_renew===false ? "Active until it ends" : "Active") : (s.status ? s.status.replace(/_/g," ") : "Not a member");
     html = `<div class="plus-status" style="margin-top:0">
         <div><span>Account</span><b>${escapeHtml(s.email || (plusPreview()==="plus"?"Preview member":"Signed out"))}</b></div>
         <div><span>Status</span><b>${escapeHtml(status)}</b></div>
@@ -3206,7 +3283,7 @@ function renderPlusStep(step, msg, isErr){
         ${s.plus?`<div><span>Auto-renewal</span><b>${s.auto_renew===false?"Off":"On"}</b></div>`:""}
       </div>${note}
       ${plusPreview()==="plus" ? `<p class="plus-fine">Member preview. Switch to Real sign-up in the bar above to try billing.</p>`
-        : s.plus ? `<button type="button" class="plus-go" onclick="plusManage()">Manage billing</button>`
+        : s.plus ? `<button type="button" class="plus-go" onclick="plusManage()">${s.status==="past_due"?"Update card":"Manage or cancel"}</button>`
         : `<button type="button" class="plus-go" onclick="renderPlusStep('${s.signed_in?"checkout":"pitch"}')">Join Plus</button>`}
       ${s.signed_in && plusPreview()!=="plus" ? `<div class="plus-actions"><button type="button" class="plus-later" onclick="plusSignOut()">Sign out of this device</button></div>` : ""}`;
   }
@@ -3268,11 +3345,18 @@ async function plusSignOut(){
 // Re-fetch events after signing in or out (not loadData: no second pageview beacon).
 async function plusRefreshFeed(){
   try{
+    startPlusMe();
     const r = await fetch(`${API_BASE}/api/events${eventsQuery()}`);
     if(r.ok){ events = await r.json(); readPlusLockedHeaders(r); }
   }catch(e){}
   await loadPlus();
   renderAll();
+}
+async function plusRecheck(){
+  const btn = document.getElementById("plusRecheckBtn"); if(btn) btn.disabled = true;
+  await plusRefreshFeed();
+  if(plusIsMember()){ plusCheckoutId = null; plusGa("plus_purchase"); renderPlusStep("welcome"); }
+  else renderPlusStep("confirming","Not confirmed yet. Give it a minute and check again.");
 }
 function plusSeeAhead(){
   closePlusSheet();
@@ -3281,13 +3365,19 @@ function plusSeeAhead(){
 }
 // Returning from email link, checkout or billing: ?plus=signed-in|welcome|canceled|already|account|signin
 function handlePlusReturn(){
-  if(!plusGateOn()) return;
+  if(!plusAvailable()) return;
   const params = new URLSearchParams(location.search);
   const r = params.get("plus"); if(!r) return;
-  params.delete("plus");
+  if(r==="welcome") plusCheckoutId = params.get("checkout");
+  params.delete("plus"); params.delete("checkout");
   const qs = params.toString();
   history.replaceState(null, "", location.pathname + (qs ? "?"+qs : "") + location.hash);
-  if(r==="welcome"){ plusGa("plus_purchase"); openPlusSheet(plusIsMember()?"welcome":"account","return"); if(!plusIsMember()) renderPlusStep("account","Payment is still confirming. Pull to refresh in a minute.",false); }
+  if(r==="welcome"){
+    if(plusIsMember()){ plusCheckoutId = null; plusGa("plus_purchase"); openPlusSheet("welcome","return"); }
+    // Stripe can hand back to a different browser than the one that signed in.
+    else if(plusState && !plusState.signed_in){ openPlusSheet("email","return"); renderPlusStep("email","Payment received. Sign in with the email you used for Plus to open your events."); }
+    else openPlusSheet("confirming","return");
+  }
   else if(r==="canceled") { openPlusSheet("checkout","return"); renderPlusStep("checkout","Checkout canceled. You weren't charged."); }
   else if(r==="signed-in") openPlusSheet(plusIsMember()?"account":"checkout","return");
   else if(r==="signin") openPlusSheet("email","return");

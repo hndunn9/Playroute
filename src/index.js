@@ -26,7 +26,7 @@ import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, share
 import { renderCardPng } from "./og-render.js";
 import { DAY_PAGE_HORIZON, pickDayPage, eventsBetween, rollNotice, dayParts, countByCity } from "./day-pages.js";
 import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
-import { PLUS_FREE_DAYS, plusLockedSample, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
+import { PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { adminGate } from "./admin-auth.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
@@ -4486,8 +4486,9 @@ SOURCE_RUNNERS.broomfield_library = async (env) => fetchAndScanBroomfieldLibrary
 // event in the free list so a shared link always opens.
 async function handleEvents(env, url) {
   const mode = plusMode(url);
-  const { list, irregular } = await computeEventList(env, url, gateOn(mode) ? 90 : null);
-  if (!gateOn(mode) || mode === "preview-plus") {
+  const gated = serverGates(env, mode); // false while Plus is off or in a new-visitor pilot
+  const { list, irregular } = await computeEventList(env, url, gated ? 90 : null);
+  if (!gated || mode === "preview-plus") {
     return Response.json([...list, ...irregular], {
       headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=180" }
     });
@@ -4496,11 +4497,11 @@ async function handleEvents(env, url) {
   return Response.json([...free, ...irregular], {
     headers: {
       ...CORS_HEADERS, "Cache-Control": "public, max-age=180",
-      "Access-Control-Expose-Headers": "X-Plus-Locked, X-Plus-Locked-From, X-Plus-Locked-Sample",
+      "Access-Control-Expose-Headers": "X-Plus-Locked, X-Plus-Locked-Areas",
       "X-Plus-Locked": String(locked.length),
-      "X-Plus-Locked-From": locked[0]?.occurrence || "",
-      // The next few locked titles, so the upsell shows real events (URI-encoded JSON: headers are ASCII).
-      "X-Plus-Locked-Sample": encodeURIComponent(JSON.stringify(plusLockedSample(locked)))
+      // Count, first date and next few titles per area, so the upsell only
+      // shows events the visitor would see (URI-encoded JSON: headers are ASCII).
+      "X-Plus-Locked-Areas": encodeURIComponent(JSON.stringify(plusLockedByArea(locked)))
     }
   });
 }
