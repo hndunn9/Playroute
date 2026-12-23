@@ -463,6 +463,13 @@ keep reads proportional to traffic:
   for 30 days after it (`grace`) the app trims and each earlier browser keeps everything until 14 days after it first saw the card
   (`pr_plusNotice`). Preview: `?ff_plus_notice=1`. Feedback: `/api/plus/feedback` -> D1 `plus_feedback`.
   Pilot groups (`limited` / `open` / `regular`) and first-time steps go to D1 `plus_funnel`, keyed by the pr_fs id. Read both in admin > Growth.
+  **Free first week** (owner, 2026-12-22): every new visitor has everything for `PLUS_TRIAL_DAYS` (7), then the limit. No card, no sign-up; decided in the
+  app (`plusDecide`), so live `/api/events` is never trimmed on the server (only previews are). Pilot return rates therefore count visits from day 8 on.
+  **Pay first** (owner, 2026-12-22): email -> Stripe -> signed in on return, no code (`payFirst`, `adoptCheckout`, `claimCheckout`). The typed email is
+  unverified, so an address with any billing or membership gets a code instead. The proof of purchase is the random `pr_claim` HttpOnly cookie;
+  Stripe holds only its hash in `client_reference_id`. Never sign someone in from the email or the checkout id alone. A second payment for one address
+  isn't applied: it raises a `plus_feedback` row with source `alert`. `/?plus=join` opens the join screen, `/?plus=signin` the sign-in one.
+  Admin > Growth > "Plus launch FAQ" (`PLUS_FAQ` in public/admin.html, a public file) holds replies for families: keep it true when Plus changes.
   Sign-in codes: 5/hour per address, 20 per connection (`ip_hash`, daily-changing, purged after 2 days), 300 site-wide.
   Tests: `tests/plus-flow.test.js` runs the whole flow on real SQL (`tests/helpers/d1.js`) with a stand-in Stripe (`tests/helpers/stripe.js`).
   GA4: plus_gate_view, plus_sheet_open, plus_signup_start, plus_code_sent, plus_signed_in, plus_checkout_start,

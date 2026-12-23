@@ -53,7 +53,8 @@ test("pilot numbers: each step once per browser, return rate only for week-old v
   const { env } = feedback();
   const id = (c) => c.repeat(32);
   const add = (c, days, visits) => env.DB.raw.prepare("INSERT INTO visitor_first_seen VALUES (?, date('now', ?), 0, date('now'), ?)").run(id(c), `-${days} days`, visits);
-  add("a", 10, 3); add("b", 10, 1); add("c", 1, 1); add("d", 10, 2);
+  add("a", 20, 3); add("b", 20, 1); add("c", 1, 1); add("d", 20, 2);
+  env.DB.raw.prepare("UPDATE visitor_first_seen SET last_seen = date(first_seen, '+2 days') WHERE fs_id = ?").run(id("b")); // back within the free week only
   for (const [c, g] of [["a", "limited"], ["b", "limited"], ["c", "limited"], ["d", "open"]]) await N.recordPlusStep(env, id(c), g, "assigned");
   const step = (c, body) => N.handlePlusStep(new Request("https://playroute.co/api/plus/step", { method: "POST", headers: { Cookie: `x=1; pr_fs=${id(c)}.2026-12-01.0` }, body: JSON.stringify(body) }), env);
   await step("a", { step: "paid", group: "limited" }); await step("a", { step: "paid", group: "limited" });

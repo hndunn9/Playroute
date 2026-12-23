@@ -94,11 +94,12 @@ export async function handlePlusStep(request, env) {
   if (STEPS.includes(body.step)) await recordPlusStep(env, fsId, body.group, body.step);
   return new Response(null, { status: 204 });
 }
-// Came back = visited on 2+ days, counted only for people first seen 7+ days ago.
+// Came back = visited again after their free first week, counted only for people
+// first seen 14+ days ago, so everyone counted had a week to do it.
 export async function pilotStats(env) {
   const { results: groups } = await env.DB.prepare(
-    `SELECT f.arm AS grp, COUNT(*) AS visitors, SUM(v.first_seen <= date('now','-7 days')) AS week_old,
-            SUM(v.first_seen <= date('now','-7 days') AND v.visit_days >= 2) AS came_back
+    `SELECT f.arm AS grp, COUNT(*) AS visitors, SUM(v.first_seen <= date('now','-14 days')) AS week_old,
+            SUM(v.first_seen <= date('now','-14 days') AND v.last_seen >= date(v.first_seen,'+7 days')) AS came_back
        FROM plus_funnel f JOIN visitor_first_seen v ON v.fs_id = f.fs_id WHERE f.step = 'assigned' GROUP BY f.arm`).all();
   const { results: steps } = await env.DB.prepare(`SELECT arm AS grp, step, COUNT(*) AS n FROM plus_funnel GROUP BY arm, step`).all();
   return { groups, steps };

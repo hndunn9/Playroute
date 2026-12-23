@@ -809,6 +809,10 @@ main{
 .plus-fb textarea,.plus-fb input{display:block;width:100%;box-sizing:border-box;padding:10px 12px;margin-top:8px;border-radius:10px;border:1px solid var(--fog);background:var(--cream);color:var(--ink);font:inherit;font-size:16px;line-height:1.4;}
 .plus-fb textarea{min-height:84px;resize:vertical;}
 .plus-choice:focus-visible,.plus-fb textarea:focus-visible,.plus-fb input:focus-visible{outline:2px solid var(--sky);outline-offset:2px;}
+.plus-join{margin-top:16px;}
+.plus-join input{display:block;width:100%;box-sizing:border-box;height:46px;padding:0 12px;margin-top:6px;border-radius:10px;border:1px solid var(--fog);background:var(--cream);color:var(--ink);font:inherit;font-size:16px;}
+.plus-join input:focus-visible{outline:2px solid var(--sky);outline-offset:2px;}
+.plus-join .plus-go{margin-top:10px;height:46px;}
 .plus-status{margin:14px 0 0;border-top:1px solid var(--fog);}
 .plus-status div{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--fog);font-size:13px;color:var(--ink);}
 .plus-status span{color:var(--ink-soft);}
@@ -1782,6 +1786,7 @@ async function loadData(){
   renderPlusPreviewBar();
   renderAll();
   initPlusNotice();
+  initPlusTrial();
   initAreaAnnouncement();
   handleEventDeepLink();
   handlePlusReturn();
@@ -3072,27 +3077,53 @@ let plusGated = false;
 function plusGateOn(){ return !!plusPreview() || (FEATURE_PLUS_ENABLED && plusGated); }
 let plusListTrimmed = false; // the server already sent only the free days
 let plusLoadFailed = false;  // couldn't check the membership, or load a member's events
-// New-visitor pilot: a browser rolls once and keeps its answer. Anyone who had
-// used Playroute before the pilot (saved data or the first-seen cookie) is
-// never limited by it.
-function plusPilotGated(pct){
+// A browser rolls once and keeps its answer: {n: 1 = new visitor, r: 0-99 for the pilot share,
+// t: first day, g: 1 = in the pilot's limited group}. Anyone who had used Playroute
+// before (saved data or the first-seen cookie) is n:0.
+function plusVisitor(){
   try{
     let a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null");
     if(!a){
-      // Safari clears localStorage after 7 days away; the Worker's pr_pg cookie still knows a pilot visitor's group.
-      const kept = (/(?:^|; )pr_pg=(limited|open)\.(\d{4}-\d{2}-\d{2})/.exec(document.cookie) || []);
-      const seen = window.__prHadLocal || /(?:^|; )pr_fs=/.test(document.cookie);
-      a = kept[1] ? {n:1, r: kept[1]==="limited" ? 0 : 100, t:kept[2]} : {n: seen ? 0 : 1, r: Math.floor(Math.random()*100), t: plusMtToday()}; // t: the day it rolled
+      // Safari clears localStorage after 7 days away; the Worker's cookies still know a pilot visitor's group and first day.
+      const kept = /(?:^|; )pr_pg=(limited|open)\.(\d{4}-\d{2}-\d{2})/.exec(document.cookie);
+      const fs = /(?:^|; )pr_fs=[a-f0-9]+\.(\d{4}-\d{2}-\d{2})/.exec(document.cookie);
+      const start = plusStartDate(), r = Math.floor(Math.random()*100);
+      a = kept ? {n:1, r: kept[1]==="limited" ? 0 : 100, t:kept[2]}
+        : fs ? {n: start && fs[1] >= start ? 1 : 0, r, t:fs[1]}
+        : {n: window.__prHadLocal ? 0 : 1, r, t:plusMtToday()};
       localStorage.setItem("pr_plusPilot", JSON.stringify(a));
     }
-    const on = a.n === 1 && a.r < pct;
-    if(on && !a.g){ a.g = 1; localStorage.setItem("pr_plusPilot", JSON.stringify(a)); } // g: has been on the free days
-    return on;
-  }catch(e){ return false; }
+    return a;
+  }catch(e){ return null; } // can't tell who this is: never limit
+}
+const plusAddDays = (day, n)=> new Date(Date.parse(day+"T12:00:00Z")+n*864e5).toISOString().slice(0,10);
+function plusTrialEnds(a){ return plusAddDays(a.t, PLUS_TRIAL_DAYS); } // the first limited day
+// In the pilot's limited group? Sticky once true.
+function plusPilotGroup(pct){
+  const a = plusVisitor(); if(!a) return false;
+  if(!a.g && a.n===1 && a.r < pct){ a.g = 1; try{ localStorage.setItem("pr_plusPilot", JSON.stringify(a)); }catch(e){} }
+  return !!a.g;
+}
+let plusOnTrial = false; // in the free first week, with the limit coming after it
+// Is this browser limited to today and tomorrow right now?
+function plusDecide(ro){
+  plusOnTrial = false;
+  const a = ["pilot","grace","all"].includes(ro.stage) ? plusVisitor() : null;
+  if(!a) return false;
+  const start = plusStartDate();
+  const subject = ro.stage==="pilot" ? plusPilotGroup(ro.pct) : !!a.g || (a.n===1 && (!start || a.t >= start));
+  if(subject){
+    plusOnTrial = plusMtToday() < plusTrialEnds(a);
+    return !plusOnTrial;
+  }
+  if(ro.stage==="pilot") return false;
+  if(ro.stage==="all") return true;
+  return !!plusNoticeState().seen && plusMtToday() >= plusMyStart();
 }
 // ── Advance notice (src/plus-notice.js). null = nothing shows. Keep both dates in sync.
 //    Preview the card and the sheet any time with ?ff_plus_notice=1
 const PLUS_START_DATE = null; // "YYYY-MM-DD", Mountain time
+const PLUS_TRIAL_DAYS = 7;    // every new visitor's free first week (owner, 2026-12-22)
 const PLUS_NOTICE_DAYS = 14;  // the least warning anyone already using Playroute gets
 const PLUS_NOTICE_KEY = "pr_plusNotice"; // {start, seen: first shown (ms), a: early card closed, b: last-week card closed}
 function plusNoticePreview(){ try{ return new URLSearchParams(location.search).has("ff_plus_notice"); }catch(e){ return false; } }
@@ -3106,18 +3137,10 @@ function savePlusNotice(s){ if(plusNoticePreview()) return; try{ localStorage.se
 const plusMtToday = ()=> new Date().toLocaleDateString("en-CA",{timeZone:"America/Denver"});
 // The day this browser moves to today-and-tomorrow: the start date, or 14 days after they first saw the notice.
 function plusMyStart(){
+  if(plusOnTrial) return plusTrialEnds(plusVisitor()); // a new visitor's own date
   const start = plusStartDate(); if(!start) return null;
   const own = new Date((plusNoticeState().seen || Date.now()) + PLUS_NOTICE_DAYS*864e5).toLocaleDateString("en-CA",{timeZone:"America/Denver"});
   return own > start ? own : start;
-}
-function plusGraceOver(){
-  try{
-    let a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null");
-    if(!a){ plusPilotGated(0); a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null"); }
-    if(!a) return false;        // can't tell who this is: don't limit
-    if(a.g || (a.n===1 && a.t >= plusStartDate())) return true; // already on the free days, or first came after the start
-    return !!plusNoticeState().seen && plusMtToday() >= plusMyStart();
-  }catch(e){ return false; }
 }
 function plusDayLabel(d){ return new Date(d+"T12:00:00Z").toLocaleDateString("en-US",{timeZone:"UTC",weekday:"long",month:"long",day:"numeric"}); }
 function initPlusNotice(){
@@ -3125,6 +3148,7 @@ function initPlusNotice(){
   if(!el || !start) return;
   const about = document.getElementById("aboutPlusNotice"); if(about) about.hidden = false;
   if(plusIsMember() || plusGateOn()) return; // already joined, or already on the free days
+  if(plusOnTrial) return; // new visitors hear about it in initPlusTrial
   const s = plusNoticeState(), mine = plusMyStart(), today = plusMtToday();
   if(today >= mine && s.seen) return;
   const last = Math.round((Date.parse(mine)-Date.parse(today))/864e5) <= 7;
@@ -3146,6 +3170,28 @@ function initPlusNotice(){
   plusStep("notice");
   ga("plus_notice_shown",{last_week:last, preview:plusNoticePreview()});
 }
+// New visitors: the feed's end says when the free week ends, and a card says so again in its last two days.
+function initPlusTrial(){
+  const el = document.getElementById("plusNotice"); if(!el || !plusOnTrial || plusIsMember()) return;
+  const me = plusVisitor(), end = plusTrialEnds(me);
+  if(Math.round((Date.parse(end)-Date.parse(plusMtToday()))/864e5) > 2) return;
+  try{ if(localStorage.getItem("pr_plusTrialSeen")) return; }catch(e){}
+  el.innerHTML = `<section class="area-announce" role="region" aria-label="Your free week is ending">
+      <div class="area-announce-mark" aria-hidden="true">${PLUS_MARK_CAL}</div>
+      <div class="area-announce-body">
+        <div class="area-announce-eyebrow">Your free week</div>
+        <h3 class="area-announce-title">You have the full calendar through ${plusDayLabel(plusAddDays(end,-1))}</h3>
+        <p class="area-announce-text">After that, today and tomorrow stay free. Plus keeps the weekend and everything after it for $20 a year.</p>
+        <div class="area-announce-actions">
+          <button type="button" class="area-announce-btn" onclick="openPlusSheet('pitch','trial_card')">See Plus</button>
+          <button type="button" class="area-announce-later" onclick="dismissPlusTrial()">Got it</button>
+        </div>
+      </div>
+      <button type="button" class="area-announce-close" aria-label="Dismiss" onclick="dismissPlusTrial()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </section>`;
+  ga("plus_trial_ending_shown");
+}
+function dismissPlusTrial(){ try{ localStorage.setItem("pr_plusTrialSeen","1"); }catch(e){} document.getElementById("plusNotice").innerHTML = ""; }
 function dismissPlusNotice(last){
   const s = plusNoticeState(); s[last?"b":"a"] = 1; savePlusNotice(s);
   document.getElementById("plusNotice").innerHTML = "";
@@ -3257,7 +3303,7 @@ async function loadPlus(){
   plusConfirm = (plusState && plusState.confirm) || null;
   const ro = (plusState && plusState.rollout) || {stage:"off"};
   plusPilotOn = ro.stage==="pilot";
-  plusGated = plusListTrimmed || ro.stage==="all" || (ro.stage==="grace" && plusGraceOver()) || (ro.stage==="pilot" && plusPilotGated(ro.pct));
+  plusGated = plusListTrimmed || plusDecide(ro);
   if(plusIsMember()){
     if(plusListTrimmed){
       try{
@@ -3280,7 +3326,7 @@ function plusRangeLocked(id){ return plusGateOn() && !plusIsMember() && (["week"
 
 // Upsell / member card at the end of the feed, in the standard .sp-card style.
 function buildPlusCard(){
-  if(!plusAvailable() || !(plusGateOn() || plusIsMember())) return null;
+  if(!plusAvailable() || !(plusGateOn() || plusIsMember() || plusOnTrial)) return null;
   const card = document.createElement("div");
   card.className = "sp-card sp-solo sp-item plus-card";
   if(plusLoadFailed){
@@ -3299,6 +3345,12 @@ function buildPlusCard(){
     card.innerHTML = `<div class="sp-body"><div class="sp-label">Playroute Plus</div>
       <div class="sp-text">You're a member. Every upcoming event is in your feed.</div>
       <button type="button" class="sp-btn" onclick="openPlusSheet('account','member_card')">Manage membership</button></div>`;
+    return card;
+  }
+  if(plusOnTrial){
+    card.innerHTML = `<div class="sp-body"><div class="sp-label">Your free week</div>
+      <div class="sp-text">You're seeing the full calendar through <b>${plusDayLabel(plusAddDays(plusTrialEnds(plusVisitor()),-1))}</b>. After that, today and tomorrow stay free.</div>
+      <button type="button" class="sp-btn" onclick="openPlusSheet('pitch','trial_feed')">What's Plus?</button></div>`;
     return card;
   }
   const more = plusLockedNow();
@@ -3363,7 +3415,16 @@ function renderPlusStep(step, msg, isErr){
   const terms = (plusState && plusState.terms) || "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.";
   let html = "", focusSel = null;
   const signedIn = plusState && plusState.signed_in && plusPreview()!=="free";
-  if(step==="pitch" || (step==="email" && !signedIn)){
+  if(step==="email" && !signedIn){
+    title.textContent = "Sign in to Plus";
+    html = plusRow(PLUS_MARK_MAIL, "Enter the email you use for Plus and we'll send a 6-digit code. No password.")
+      + `<form class="plus-form" onsubmit="event.preventDefault();plusSendCode()">
+          <input id="plusEmailInput" type="email" placeholder="you@email.com" aria-label="Email address" autocomplete="email" required value="${escapeHtml(plusEmail)}">
+          <button type="submit" id="plusSendBtn">Send code</button>
+        </form>${note}
+        <div class="plus-actions"><button type="button" class="plus-later" onclick="renderPlusStep('pitch')">New to Plus? Join</button></div>${plusPreviewLine()}`;
+    focusSel = "#plusEmailInput";
+  } else if(step==="pitch"){
     // One step: what's past tomorrow, then the email field right there.
     title.textContent = "See past tomorrow";
     const now = plusLockedNow(), n = now ? now.count : 0;
@@ -3372,13 +3433,15 @@ function renderPlusStep(step, msg, isErr){
         ? `The free calendar covers today and tomorrow. <b>${n} more events</b> are already posted${from?` from ${escapeHtml(from)} on`:""}. Plus opens them up for $20 a year.`
         : `The free calendar covers today and tomorrow. Plus opens up everything after that for $20 a year.`)
       + plusAheadList()
-      + `<form class="plus-form" onsubmit="event.preventDefault();plusSendCode()">
-          <input id="plusEmailInput" type="email" placeholder="you@email.com" aria-label="Email address" autocomplete="email" required value="${escapeHtml(plusEmail)}">
-          <button type="submit" id="plusSendBtn">Get started</button>
-        </form>${note}
-        <p class="plus-fine">We'll email a 6-digit code. No password.</p>
+      + (signedIn ? `${note}<button type="button" class="plus-go" onclick="renderPlusStep('checkout')">Continue</button>` : `<form class="plus-join" onsubmit="event.preventDefault();plusJoin()">
+          <label class="plus-h" for="plusEmailInput">Your email</label>
+          <input id="plusEmailInput" type="email" placeholder="you@email.com" autocomplete="email" required value="${escapeHtml(plusEmail)}">
+          ${note}<button type="submit" class="plus-go" id="plusSendBtn">Continue to payment</button>
+        </form>
+        <p class="plus-fine">${escapeHtml(terms)}${plusPreview()?"":" Payment goes through Stripe, so Playroute never sees your card."}</p>
+        <p class="plus-fine">Plus includes the Sunday email; unsubscribe anytime. By joining you agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</p>
+        <div class="plus-actions"><button type="button" class="plus-later" onclick="renderPlusStep('email')">Already a member? Sign in</button></div>`) + `
         <div class="plus-actions"><button type="button" class="plus-later" onclick="closePlusSheet()">Not now</button><button type="button" class="plus-later" onclick="renderPlusStep('notice')">Tell us what you think</button></div>${plusPreviewLine()}`;
-    if(step==="email") focusSel = "#plusEmailInput";
   } else if(step==="code"){
     title.textContent = "Check your email";
     html = plusRow(PLUS_MARK_MAIL, `We sent a 6-digit code to <b>${escapeHtml(plusEmail)}</b>. Tapping the link in that email works too.`)
@@ -3443,6 +3506,18 @@ async function plusPost(path, payload){
   const data = await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(data.error || "Something went wrong. Try again.");
   return data;
+}
+// New member: straight to payment. An email that already has an account gets a code first.
+async function plusJoin(){
+  plusEmail = document.getElementById("plusEmailInput").value.trim();
+  const btn = document.getElementById("plusSendBtn"); btn.disabled = true;
+  plusGa("plus_signup_start");
+  try{
+    const d = await plusPost("/api/plus/checkout", {email:plusEmail, kind:"stripe"});
+    if(d.needs==="code"){ plusGa("plus_code_sent",{resend:false}); renderPlusStep("code", d.known ? "This email already has a Playroute account, so we sent a code to make sure it's you." : null); return; }
+    plusGa("plus_checkout_start",{kind:d.kind}); plusStep("checkout");
+    location.href = d.url;
+  }catch(err){ renderPlusStep("pitch", err.message, true); }
 }
 async function plusSendCode(resend){
   const input = document.getElementById("plusEmailInput");
@@ -3522,13 +3597,16 @@ function handlePlusReturn(){
   history.replaceState(null, "", location.pathname + (qs ? "?"+qs : "") + location.hash);
   if(r==="welcome"){
     if(plusIsMember()){ plusCheckoutId = null; plusGa("plus_purchase"); plusStep("paid"); openPlusSheet("welcome","return"); }
-    // Stripe can hand back to a different browser than the one that signed in.
+    else if(plusConfirm==="exists"){ openPlusSheet("email","return"); renderPlusStep("email","This email already has Plus, so we'll refund this payment. Sign in with a code to open your events."); }
+    else if(plusConfirm==="pending") openPlusSheet("confirming","return");
+    // Stripe can hand back to a different browser than the one that paid.
     else if(plusState && !plusState.signed_in){ openPlusSheet("email","return"); renderPlusStep("email","Payment received. Sign in with the email you used for Plus to open your events."); }
     else openPlusSheet("confirming","return");
   }
-  else if(r==="canceled") { openPlusSheet("checkout","return"); renderPlusStep("checkout","Checkout canceled. You weren't charged."); }
+  else if(r==="canceled") { const st = plusState && plusState.signed_in ? "checkout" : "pitch"; openPlusSheet(st,"return"); renderPlusStep(st,"Checkout canceled. You weren't charged."); }
   else if(r==="signed-in") openPlusSheet(plusIsMember()?"account":"checkout","return");
   else if(r==="signin") openPlusSheet("email","return");
+  else if(r==="join") openPlusSheet(plusIsMember() ? "account" : plusState && plusState.signed_in ? "checkout" : "pitch","link");
   else openPlusSheet("account","return");
 }
 // Slim bar shown only in a preview: switch views, or exit.

@@ -471,6 +471,13 @@
   <section class="view" id="view-growth" data-view="growth">
     <header class="view-head"><div><p class="eyebrow">Audience and engagement</p><h1>Growth</h1></div></header>
     <div class="cols">
+  <div class="card" id="plusFaqCard">
+    <h2>📖 Plus launch FAQ</h2>
+    <p>Replies you can paste, and what to do when something comes up. Pick where you are in the launch, or search.</p>
+    <div id="plusFaqPhases" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;" role="group" aria-label="Launch period"></div>
+    <input id="plusFaqSearch" type="search" placeholder="Search, e.g. refund or code" aria-label="Search the FAQ" oninput="renderPlusFaq()" style="width:100%;box-sizing:border-box;padding:10px 12px;font-size:16px;margin-bottom:8px;">
+    <div id="plusFaqList"></div>
+  </div>
   <div class="card" id="plusFeedbackCard">
     <h2>🧪 Plus rollout and feedback</h2>
     <div id="plusPilotOutput"></div>
@@ -1290,6 +1297,67 @@ async function loadStats(){
   }
 }
 
+// ── Plus launch FAQ. This file is public: no private numbers or addresses in here.
+// p: launch periods it matters in. r: true = a reply to paste to a family, false = a note for the owner.
+const PLUS_FAQ_PHASES = [["all","Everything"],["prep","Before Jan 5"],["test","Jan 5 to Feb 28"],["live","Mar 1 on"],["fix","Something's wrong"]];
+const PLUS_FAQ = [
+  {p:["test","live"], r:true, q:"What is Playroute Plus?", a:"Playroute's free calendar covers today and tomorrow. Plus shows the weekend and every event we've found after that, up to about three months ahead, for $20 a year. It pays for keeping the calendar up to date."},
+  {p:["test","live"], r:true, q:"What stays free?", a:"Every event today and tomorrow, all the playgrounds and hikes, the Sunday email with the week ahead, and any event a friend shares with you."},
+  {p:["test"], r:true, q:"I already use Playroute. When does it change for me?", a:"Monday, March 1. Until then you have the full calendar, the same as always. If you first see the notice later than that, you get at least 14 days from the day you see it."},
+  {p:["test","live"], r:true, q:"I'm new. Why did I have everything, and now I don't?", a:"Every new family gets the full calendar for their first week. After that, today and tomorrow stay free, and Plus shows everything further ahead."},
+  {p:["test","live"], r:true, q:"Why can't I see this weekend?", a:"Each day opens up free the day before, so Saturday opens on Friday and Sunday opens on Saturday. Plus opens the whole weekend right away. The Sunday email also lists the week ahead, and it's free."},
+  {p:["test","live"], r:true, q:"Why are you charging?", a:"Finding, checking and updating events takes real time every week, and the site has running costs. Twenty dollars a year from the families who use it most keeps it going for everyone, and keeps today and tomorrow free."},
+  {p:["test","live"], r:true, q:"$20 is too much for us.", a:"I understand. You can keep using Playroute free: today and tomorrow, playgrounds and hikes, and the Sunday email with the week ahead. Thank you for telling me, I read every note."},
+  {p:["test","live"], r:true, q:"Is there a monthly plan?", a:"Not right now. Plus is $20 once a year, which works out to about $1.67 a month."},
+  {p:["test","live"], r:true, q:"Does it renew by itself? How do I cancel?", a:"It renews each year at $20 until you cancel. We email you before each renewal. To cancel, open Playroute, scroll to the end of the list, tap Manage membership, then Manage or cancel. You keep Plus until the end of the year you've paid for."},
+  {p:["test","live"], r:true, q:"Can my partner use it too?", a:"Yes. On their phone, open Playroute, tap See them with Plus, then Already a member? Sign in, and use the same email. The code goes to that inbox."},
+  {p:["test","live"], r:true, q:"Is my card safe?", a:"Payment goes through Stripe. Playroute never sees or stores your card number."},
+  {p:["live","fix"], r:true, q:"I have a new phone, or it says I'm not a member.", a:"Tap See them with Plus, then Already a member? Sign in, and enter the email you joined with. We'll send a 6-digit code. If you added Playroute to your home screen, or opened it inside Instagram or Facebook, that counts as a separate browser and needs its own sign-in."},
+  {p:["live","fix"], r:true, q:"I paid but still can't see everything.", a:"Sorry about that. Please close and reopen Playroute. If it still looks locked, tap See them with Plus, then Already a member? Sign in, and use the email from your Stripe receipt. Tell me that email if it doesn't work and I'll sort it out. You won't need to pay again."},
+  {p:["live","fix"], r:true, q:"My code never came.", a:"Check spam or promotions, and check the email is spelled right. Codes last 15 minutes, and only the newest one works. If it still doesn't show up, wait an hour and try again, or tell me the email and I'll look."},
+  {p:["live","fix"], r:true, q:"It says my renewal payment failed.", a:"Your card was probably replaced or expired. Tap Update card at the end of the list in Playroute. You keep Plus while Stripe retries the payment."},
+  {p:["test","live","fix"], r:true, q:"I'd like a refund.", a:"Done. I've refunded your $20, and your membership has ended, so you won't be charged again. It usually takes 5 to 10 business days to show on your statement. If you have a minute, I'd love to know what was missing."},
+  {p:["prep"], r:false, q:"What do I need to finish before January 5?", a:"1. Merge the open Plus PRs.\n2. In Stripe: change the statement name from KO-FI.COM, set the business to Playroute LLC, and replace the home address as the public support address.\n3. In Cloudflare: check that STRIPE_SECRET_KEY (live), STRIPE_PRICE_ID and STRIPE_WEBHOOK_SECRET are set.\n4. Merge the launch PR on January 4 and do a test purchase."},
+  {p:["prep"], r:false, q:"How do I do the test purchase?", a:"1. In Cloudflare, set PLUS_ROLLOUT to 1.\n2. Open playroute.co/?plus=join and pay with a real card.\n3. You should land back in Playroute with \"You're all set\".\n4. Open playroute.co/?plus=account. Status should say Active.\n5. In Stripe, refund the payment in full. Within a minute, that same page should say canceled.\nYou'll see every event the whole time, because you used Playroute before."},
+  {p:["prep","test"], r:false, q:"How do I start the test with new visitors?", a:"In Cloudflare, open the Worker, go to Settings, then Variables, and set PLUS_ROLLOUT to 50. Half of new visitors get their free week and then the limit. No deploy needed."},
+  {p:["test"], r:false, q:"Why is nobody hitting the limit yet?", a:"New visitors have a free first week, so the first ones reach the limit on day 8 (January 12)."},
+  {p:["test"], r:false, q:"How do I know if it's working?", a:"See Plus rollout and feedback, just below. Compare \"Came back after their free week\" between the two groups. It says \"too early\" until visitors are 14 days old. Small differences early on are noise."},
+  {p:["live"], r:false, q:"How do I switch it on for everyone?", a:"On March 1, set PLUS_ROLLOUT to all in Cloudflare. It does nothing before the start date, and anyone who hasn't had 14 days' warning keeps everything until they have."},
+  {p:["test","live","fix"], r:false, q:"How do I stop everything fast?", a:"Set PLUS_ROLLOUT to off in Cloudflare. Everyone has the full calendar on their next page load, new sign-ups close, and members keep their membership. If it stays off more than a few days, refund members, since they'd be paying for something that's free."},
+  {p:["test","live","fix"], r:false, q:"How do I refund someone?", a:"In Stripe, find the payment and refund it in full. The membership ends by itself within a minute and can't renew. A partial refund doesn't end it."},
+  {p:["test","live","fix"], r:false, q:"There's an alert: \"A member paid twice\".", a:"Two people joined with the same email at the same moment. Copy the subscription id from the alert into Stripe's search and refund that payment in full. The first membership keeps working."},
+  {p:["test","live","fix"], r:false, q:"Someone doesn't recognize the charge.", a:"If the statement name still says KO-FI.COM, that's why. Tell them it's their Playroute Plus membership, and refund it if they'd rather not keep it. That's cheaper than a dispute."},
+  {p:["test"], r:false, q:"I want to move the March 1 date.", a:"Ask Claude to change PLUS_START_DATE. Everyone sees the notice again with the new date."}
+];
+let plusFaqPhase = null;
+function plusFaqNow(){ const d = new Date().toLocaleDateString('en-CA',{timeZone:'America/Denver'}); return d < '2027-01-05' ? 'prep' : d < '2027-03-01' ? 'test' : 'live'; }
+function renderPlusFaq(){
+  if(!plusFaqPhase) plusFaqPhase = plusFaqNow();
+  const mk = (tag, cls, text)=>{ const e = document.createElement(tag); if(cls) e.className = cls; if(text) e.textContent = text; return e; };
+  const row = document.getElementById('plusFaqPhases'); row.textContent = '';
+  PLUS_FAQ_PHASES.forEach(([id,label])=>{
+    const b = mk('button', 'btn-sm' + (id===plusFaqPhase ? '' : ' ghost'), label); b.type = 'button'; b.setAttribute('aria-pressed', String(id===plusFaqPhase));
+    b.onclick = ()=>{ plusFaqPhase = id; renderPlusFaq(); }; row.appendChild(b);
+  });
+  const words = document.getElementById('plusFaqSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
+  // A search looks through everything, whichever period is picked.
+  const hits = PLUS_FAQ.filter(f => words.length ? words.every(w => (f.q+' '+f.a).toLowerCase().includes(w)) : plusFaqPhase==='all' || f.p.includes(plusFaqPhase));
+  const list = document.getElementById('plusFaqList'); list.textContent = '';
+  if(!hits.length) list.appendChild(mk('div','pending-empty','Nothing matches. Try one word, like refund.'));
+  [[true,'Families ask'],[false,'For you']].forEach(([r,title])=>{
+    const items = hits.filter(f=>f.r===r); if(!items.length) return;
+    const h = mk('p','',title); h.style.cssText = 'font-weight:700;margin:14px 0 4px;'; list.appendChild(h);
+    items.forEach(f=>{
+      const d = mk('details'); d.style.cssText = 'border-top:1px solid var(--line,#ddd);padding:10px 0;';
+      const s = mk('summary','',f.q); s.style.cssText = 'cursor:pointer;font-weight:600;min-height:24px;'; d.appendChild(s);
+      const a = mk('p','',f.a); a.style.cssText = 'white-space:pre-line;margin:8px 0;'; d.appendChild(a);
+      if(f.r){ const c = mk('button','btn-sm ghost','Copy reply'); c.type = 'button';
+        c.onclick = async ()=>{ try{ await navigator.clipboard.writeText(f.a); c.textContent = 'Copied'; }catch(e){ c.textContent = 'Press and hold the text to copy'; } setTimeout(()=>{ c.textContent = 'Copy reply'; }, 2000); };
+        d.appendChild(c); }
+      list.appendChild(d);
+    });
+  });
+}
 // ── Plus notice feedback (src/plus-notice.js handleAdminPlusFeedback). Visitors' own words: always textContent.
 async function loadPlusFeedback(){
   const box = document.getElementById('plusFeedbackOutput');
@@ -1303,7 +1371,7 @@ async function loadPlusFeedback(){
     const row = (name,cells)=>`<tr><td>${name}</td>${cells.map(c=>`<td>${c}</td>`).join('')}</tr>`;
     document.getElementById('plusPilotOutput').innerHTML = `<div style="overflow-x:auto"><table class="mini-table"><tr><th></th><th>New, limited</th><th>New, everything free</th><th>Regulars</th></tr>
       ${row('Visitors in the test',[(g.limited||{visitors:0}).visitors,(g.open||{visitors:0}).visitors,'—'])}
-      ${row('Came back (after 7+ days)',[back(g.limited),back(g.open),'—'])}
+      ${row('Came back after their free week',[back(g.limited),back(g.open),'—'])}
       ${row('Saw the advance notice',['limited','open','regular'].map(x=>st(x,'notice')))}
       ${row('Opened the details',['limited','open','regular'].map(x=>st(x,'details')))}
       ${row('Saw the locked card',['limited','open','regular'].map(x=>st(x,'gate')))}
@@ -1319,7 +1387,7 @@ async function loadPlusFeedback(){
       const el = document.createElement('div'); el.style.cssText = 'padding:8px 0;border-top:1px solid var(--line,#ddd);white-space:pre-wrap;';
       el.textContent = n.message || '(no message)';
       const meta = document.createElement('div'); meta.className = 'fine';
-      meta.textContent = [plusDate(n.created_at), d.choices[n.choice], n.email, n.source==='preview'?'preview':''].filter(Boolean).join(' · ');
+      meta.textContent = [plusDate(n.created_at), d.choices[n.choice], n.email, n.source==='app'?'':n.source].filter(Boolean).join(' · ');
       el.appendChild(meta); box.appendChild(el);
     });
   }catch(e){ box.textContent = "Couldn't load feedback: "+e.message; }
@@ -2096,7 +2164,7 @@ const viewLoaded = {};
 const VIEW_LOADERS = {
   review: () => { loadPendingEvents(); loadReviewFeedback(); renderAddEventForm(); },
   pipeline: () => { loadSources(); loadFreshness(); loadWeeklyDiscovery(); loadArchiveStatus(); },
-  growth: () => { loadPlusFeedback(); loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
+  growth: () => { renderPlusFaq(); loadPlusFeedback(); loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
   experiments: () => loadRecExperiment(),
   content: () => loadPlaygroundsForPhoto(),
   partners: () => pkLoad(),

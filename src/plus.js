@@ -77,10 +77,11 @@ export function plusRollout(env, mode, nowMs = Date.now(), start = PLUS_START_DA
   const n = /^\d{1,3}%?$/.test(v) ? parseInt(v, 10) : 0;
   return n > 0 ? { stage: "pilot", pct: Math.min(n, 100) } : { stage: "off", pct: 0 };
 }
-// Only "all" trims /api/events itself. In a pilot the public list stays whole
-// (it's one shared cached copy) and the app trims it for sampled new visitors.
+// Live, /api/events always stays whole (one shared cached copy) and the app trims
+// it, because who is limited depends on the browser: new visitors get a free first
+// week, earlier ones their 14 days' notice. Only previews trim on the server.
 export function serverGates(env, mode) {
-  return gateOn(mode) && plusRollout(env, mode).stage === "all";
+  return isPreview(mode);
 }
 
 // Query string to carry the preview through redirects ("" when live).
@@ -549,7 +550,20 @@ export async function handlePlusMe(request, env, url) {
   const cs = url.searchParams.get("checkout");
   let confirm;
   if (cs && /^cs_[A-Za-z0-9_]+$/.test(cs)) {
-    confirm = !sess ? "signed_out" : "pending";
+    const claim = sess ? null : readCookie(request, CLAIM_COOKIE);
+    confirm = !sess && !claim ? "signed_out" : "pending";
+    if (claim && env.STRIPE_SECRET_KEY) {
+      try {
+        const r = await claimCheckout(env, cs, claim, request);
+        if (r.cookie) {
+          const ent = await env.DB.prepare(`SELECT status, source, current_period_end, cancel_at_period_end FROM plus_entitlements WHERE user_id = ?`).bind(r.user.id).first();
+          const res = pj({ ...mePayload(mode, { ...r.user, ...(ent || {}) }, env), confirm: "ok" }, 200, { "Set-Cookie": r.cookie });
+          res.headers.append("Set-Cookie", claimCookie("", 0));
+          return res;
+        }
+        confirm = r.state;
+      } catch (err) { console.error("[plus] checkout claim failed", err); }
+    }
     if (sess && entitlementActive(sess, { mode, tester: isTester(env, sess.email) })) confirm = "ok";
     else if (sess && env.STRIPE_SECRET_KEY) {
       try {
@@ -775,11 +789,112 @@ async function ensureCustomer(env, sess) {
   return c.id;
 }
 
-export async function handlePlusCheckout(request, env, url) {
+// ---------- Pay first ----------
+// A new member types an email, pays, and comes back signed in, with no code.
+// That email is unverified, so it can never open an account that already has
+// billing or a membership: those get a code instead (needs: "code"). What proves
+// "I'm the one who paid" is a random claim in an HttpOnly cookie; Stripe only
+// ever sees its hash (client_reference_id "claim_<hash>").
+export const CLAIM_COOKIE = "pr_claim";
+const CLAIM_PREFIX = "claim_";
+function claimCookie(v, maxAge = 86400) { return `${CLAIM_COOKIE}=${encodeURIComponent(v)}; Max-Age=${maxAge}; Path=/; Secure; HttpOnly; SameSite=Lax`; }
+const isClaim = (cs) => String(cs?.client_reference_id || "").startsWith(CLAIM_PREFIX);
+
+async function payFirst(request, env, url, mode, body, sendEmail) {
+  const email = normalizeEmail(body.email);
+  if (!email) return pj({ error: "Enter a valid email address." }, 400);
+  if (!isPreview(mode) && plusRollout(env, mode).stage === "off") return pj({ error: "Plus sign-ups are paused right now. You haven't been charged." }, 503);
+  const known = await env.DB.prepare(
+    `SELECT u.id, u.stripe_customer_id, e.status FROM plus_users u LEFT JOIN plus_entitlements e ON e.user_id = u.id WHERE u.email = ?`
+  ).bind(email).first();
+  const realStripe = isPreview(mode) ? testKey(env) && body.kind === "stripe" : true;
+  const hasAccount = !!(known?.stripe_customer_id || known?.status);
+  // Test emails can use the free test checkout, so they must prove who they are too.
+  if (hasAccount || isTester(env, email) || !realStripe) {
+    const r = await handlePlusLogin(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify({ email }) }), env, url, sendEmail);
+    return r.ok ? pj({ needs: "code", email, known: hasAccount }) : r;
+  }
+  if (!env.STRIPE_SECRET_KEY || !env.STRIPE_PRICE_ID) return pj({ error: "Checkout isn't set up yet." }, 503);
+  try {
+    const qs = returnQS(mode), kind = testKey(env) ? "stripe_test" : "stripe";
+    // Same browser, second tab or a second tap: back to the same checkout.
+    const [oldToken, oldCs] = String(readCookie(request, CLAIM_COOKIE) || "").split(".");
+    if (oldToken && oldCs) {
+      const cs = await stripeApi(env, `checkout/sessions/${encodeURIComponent(oldCs)}`, null, { method: "GET" }).catch(() => null);
+      if (cs && cs.client_reference_id === CLAIM_PREFIX + await sha256Hex(oldToken)) {
+        if (cs.status === "complete") return pj({ url: `/?${qs}plus=welcome&checkout=${cs.id}`, kind });
+        if (cs.status === "open" && cs.url && normalizeEmail(cs.customer_email) === email) return pj({ url: cs.url, kind });
+        // They changed the email: close the old page so only one can be paid.
+        if (cs.status === "open") await stripeApi(env, `checkout/sessions/${encodeURIComponent(cs.id)}/expire`, {});
+      }
+    }
+    const token = randomToken(24);
+    const session = await stripeApi(env, "checkout/sessions", {
+      mode: "subscription",
+      payment_method_types: ["card"],
+      line_items: [{ price: env.STRIPE_PRICE_ID, quantity: 1 }],
+      success_url: `${url.origin}/?${qs}plus=welcome&checkout={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${url.origin}/?${qs}plus=canceled`,
+      client_reference_id: CLAIM_PREFIX + await sha256Hex(token),
+      customer_email: email,
+      allow_promotion_codes: "true"
+    });
+    return pj({ url: session.url, kind }, 200, { "Set-Cookie": claimCookie(`${token}.${session.id}`) });
+  } catch (err) {
+    console.error("[plus] pay-first checkout failed", err);
+    return pj({ error: "Checkout didn't open. You haven't been charged. Try again in a minute." }, 502);
+  }
+}
+
+// Attach a paid pay-first checkout to an account. Runs from the success page or
+// the webhook, whichever is first, and is safe to run twice.
+async function adoptCheckout(env, cs, created = 0) {
+  if (!isClaim(cs) || cs.payment_status === "unpaid" || !cs.subscription) return { state: "pending" };
+  const email = normalizeEmail(cs.customer_details?.email || cs.customer_email);
+  if (!email) return { state: "pending" };
+  const customer = typeof cs.customer === "string" ? cs.customer : cs.customer?.id;
+  const subId = typeof cs.subscription === "string" ? cs.subscription : cs.subscription.id;
+  const user = await upsertUser(env, email);
+  const tag = { metadata: { user_id: String(user.id) } }; // how later webhooks, renewals and refunds find the member
+  if (user.stripe_customer_id !== customer) {
+    const cur = await env.DB.prepare(`SELECT status, source, current_period_end FROM plus_entitlements WHERE user_id = ?`).bind(user.id).first();
+    if (user.stripe_customer_id || entitlementActive(cur, { mode: "live", tester: true })) {
+      // Someone joined with this address on another device in the meantime.
+      console.error(`[plus] second payment for user ${user.id}: ${subId}`);
+      await stripeApi(env, `subscriptions/${encodeURIComponent(subId)}`, tag);
+      await env.DB.prepare(
+        `INSERT INTO plus_feedback (created_at, message, source) SELECT datetime('now'), ?1, 'alert'
+          WHERE NOT EXISTS (SELECT 1 FROM plus_feedback WHERE source = 'alert' AND message = ?1)`
+      ).bind(`A member paid twice. Refund this one in full in Stripe: ${subId}`).run();
+      return { state: "exists" };
+    }
+    // First time this address has paid: end any sign-ins made before it.
+    await env.DB.prepare(`DELETE FROM plus_sessions WHERE user_id = ?`).bind(user.id).run();
+    await env.DB.prepare(`UPDATE plus_users SET stripe_customer_id = ? WHERE id = ?`).bind(customer, user.id).run();
+  }
+  const fields = subscriptionFields(await stripeApi(env, `subscriptions/${encodeURIComponent(subId)}`, tag));
+  const source = cs.livemode ? "stripe" : "stripe_test";
+  await applySubscription(env, user.id, fields, source, created, true);
+  try { await subscribeMemberToNewsletter(env, user.id, source); }
+  catch (err) { console.error("[plus] newsletter add failed", err); }
+  return { state: LIVE_STATUSES.includes(fields.status) ? "ok" : "pending", user: { ...user, stripe_customer_id: customer } };
+}
+
+async function claimCheckout(env, id, cookie, request) {
+  const token = cookie.split(".")[0];
+  const cs = await stripeApi(env, `checkout/sessions/${encodeURIComponent(id)}`, null, { method: "GET" });
+  if (!token || cs.client_reference_id !== CLAIM_PREFIX + await sha256Hex(token)) return { state: "signed_out" };
+  if (cs.status !== "complete") return { state: "pending" };
+  const r = await adoptCheckout(env, cs);
+  if (r.state !== "ok") return r;
+  return { ...r, cookie: await createSession(env, r.user.id, request) };
+}
+
+export async function handlePlusCheckout(request, env, url, sendEmail) {
   const mode = plusMode(url);
   if (!gateOn(mode) || mode === "preview-plus") return pj({ error: "Not available" }, 404);
   const sess = await getPlusSession(request, env);
-  if (!sess) return pj({ error: "Sign in first." }, 401);
+  if (!sess) return payFirst(request, env, url, mode, await request.json().catch(() => ({})), sendEmail);
   if (entitlementActive(sess, { mode, tester: isTester(env, sess.email) })) return pj({ url: `/?${returnQS(mode)}plus=already` });
   const body = await request.json().catch(() => ({}));
   const useMock = mockAllowed(mode, env, sess) && (body.kind !== "stripe" || !testKey(env));
@@ -957,6 +1072,7 @@ async function applyStripeEvent(env, evt) {
   if (!checkoutDone && !evt.type.startsWith("customer.subscription.")) return { ignored: evt.type };
   // Not paid yet (a bank debit): access comes with async_payment_succeeded.
   if (checkoutDone && obj.payment_status === "unpaid") return { unpaid: true };
+  if (checkoutDone && isClaim(obj)) return keyMatches ? { adopted: (await adoptCheckout(env, obj, evt.created)).state } : { unmatched: true };
   const subId = checkoutDone ? (typeof obj.subscription === "string" ? obj.subscription : obj.subscription?.id) : obj.id;
   let fields, fresh = false;
   if (subId && keyMatches) { fields = await readSubscription(env, subId); fresh = true; }

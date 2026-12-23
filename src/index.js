@@ -8173,7 +8173,7 @@ const worker = {
       if (url.pathname === "/api/plus/login" && request.method === "POST") return await handlePlusLogin(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/plus/verify" && request.method === "POST") return await handlePlusVerify(request, env, url);
       if (url.pathname === "/api/plus/logout" && request.method === "POST") return await handlePlusLogout(request, env, url);
-      if (url.pathname === "/api/plus/checkout" && request.method === "POST") return await handlePlusCheckout(request, env, url);
+      if (url.pathname === "/api/plus/checkout" && request.method === "POST") return await handlePlusCheckout(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/plus/portal" && request.method === "POST") return await handlePlusPortal(request, env, url);
       if (url.pathname === "/api/stripe-webhook" && request.method === "POST") return await handleStripeWebhook(request, env);
       if (url.pathname === "/plus/magic") return await handlePlusMagic(request, env, url);
