@@ -799,6 +799,16 @@ main{
 .plus-later{font:inherit;font-size:12.5px;font-weight:500;color:var(--ink-soft);background:none;border:0;padding:8px 0;min-height:36px;cursor:pointer;}
 .plus-msg{font-size:12.5px;line-height:1.45;color:var(--ink-soft);margin:8px 0 0;}
 .plus-msg.err{color:var(--ember);}
+.plus-why{display:flex;flex-direction:column;gap:14px;margin-top:4px;}
+.plus-list{margin:6px 0 0;padding-left:18px;font-size:13.5px;line-height:1.55;color:var(--ink-soft);}
+.plus-h{font-size:14px;font-weight:700;color:var(--ink);margin:0;}
+.plus-fb{border-top:1px solid var(--fog);margin-top:18px;padding-top:16px;}
+.plus-choices{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px;}
+.plus-choice{font:inherit;font-size:13px;min-height:40px;padding:0 14px;border-radius:100px;border:1px solid var(--fog);background:var(--cream);color:var(--ink);cursor:pointer;}
+.plus-choice[aria-pressed="true"]{background:var(--sky);border-color:var(--sky);color:var(--on-fill);}
+.plus-fb textarea,.plus-fb input{display:block;width:100%;box-sizing:border-box;padding:10px 12px;margin-top:8px;border-radius:10px;border:1px solid var(--fog);background:var(--cream);color:var(--ink);font:inherit;font-size:16px;line-height:1.4;}
+.plus-fb textarea{min-height:84px;resize:vertical;}
+.plus-choice:focus-visible,.plus-fb textarea:focus-visible,.plus-fb input:focus-visible{outline:2px solid var(--sky);outline-offset:2px;}
 .plus-status{margin:14px 0 0;border-top:1px solid var(--fog);}
 .plus-status div{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--fog);font-size:13px;color:var(--ink);}
 .plus-status span{color:var(--ink-soft);}
@@ -1360,6 +1370,7 @@ footer{
     <span class="section-sub" id="resultCount"></span>
   </div>
   <div id="topFeedAffiliate"></div>
+  <div id="plusNotice"></div>
   <div id="areaAnnounce"></div>
   <div id="holidayNudge"></div>
   <div id="weekFeed"></div>
@@ -1588,6 +1599,11 @@ footer{
           <span class="about-cta-text"><b>Send feedback</b><span>Missing an event or spot a mistake? Tell me</span></span>
           <span class="about-cta-arrow" aria-hidden="true">›</span>
         </a>
+        <a class="about-cta" id="aboutPlusNotice" href="#" hidden onclick="event.preventDefault();closeAboutDrawer();openPlusSheet('notice','about')">
+          <span class="about-cta-icon" aria-hidden="true">📅</span>
+          <span class="about-cta-text"><b>What's changing on Playroute</b><span>Plus, what stays free, and your say</span></span>
+          <span class="about-cta-arrow" aria-hidden="true">›</span>
+        </a>
       </div>
       <a class="sp-card sp-item about-aff" href="https://keepthelittleswild.com/products/mountain-henley-green?sca_ref=12113179.4RaQoQFcXXdl&sca_source=playroute2&variant=52798076092727" target="_blank" rel="noopener noreferrer sponsored" onclick="trackClick('https://keepthelittleswild.com/products/mountain-henley-green',{title:'Keep the Littles Wild (About drawer)',category:'affiliate',action:'affiliate_click'})">
         <span class="sp-thumb"><img src="https://keepthelittleswild.com/cdn/shop/files/1813685A-A97A-4A03-9E66-AB2F43BE4993.jpg?v=1791368048&width=200" alt="Keep the Littles Wild" loading="lazy"></span>
@@ -1765,6 +1781,7 @@ async function loadData(){
   if(!dataLoadFailed) await loadPlus();
   renderPlusPreviewBar();
   renderAll();
+  initPlusNotice();
   initAreaAnnouncement();
   handleEventDeepLink();
   handlePlusReturn();
@@ -1775,7 +1792,7 @@ async function loadData(){
   // is set inside renderFeed() itself, right where the section is built.
   const _srcParam = new URLSearchParams(location.search).get("src");
   const _newsletterSrc = ["newsletter", "today-page"].includes(_srcParam) ? _srcParam : null;
-  fetch(`${API_BASE}/api/pageview`, {method:"POST", keepalive:true, headers:{"Content-Type":"application/json"}, body:JSON.stringify({source:_newsletterSrc, sawRecommended:lastSawRecommended, hadLocal:!!window.__prHadLocal, ...expPayload()})}).catch(()=>{});
+  fetch(`${API_BASE}/api/pageview`, {method:"POST", keepalive:true, headers:{"Content-Type":"application/json"}, body:JSON.stringify({source:_newsletterSrc, sawRecommended:lastSawRecommended, hadLocal:!!window.__prHadLocal, ...(plusPilotOn && plusGroup()!=="regular" ? {plusGroup:plusGroup()} : {}), ...expPayload()})}).catch(()=>{}).finally(()=>plusBeaconSent());
 }
 
 let activeCities = new Set(), activeAges = new Set(), activeCats = new Set();
@@ -1837,6 +1854,7 @@ const AREA_ANNOUNCE_KEY = "pr_denverMetroAnnounceSeen";
 function initAreaAnnouncement(){
   const el = document.getElementById("areaAnnounce");
   if(!el || !hasDenverMetroData() || activeRegion === "denver") return;
+  if((document.getElementById("plusNotice")||{}).innerHTML) return; // one announcement at a time; this one waits for a later visit
   const preview = isDenverPreview();
   if(!preview){
     try{ if(localStorage.getItem(AREA_ANNOUNCE_KEY)) return; localStorage.setItem(AREA_ANNOUNCE_KEY, "true"); }catch(e){ return; }
@@ -3061,12 +3079,118 @@ function plusPilotGated(pct){
   try{
     let a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null");
     if(!a){
+      // Safari clears localStorage after 7 days away; the Worker's pr_pg cookie still knows a pilot visitor's group.
+      const kept = (/(?:^|; )pr_pg=(limited|open)\.(\d{4}-\d{2}-\d{2})/.exec(document.cookie) || []);
       const seen = window.__prHadLocal || /(?:^|; )pr_fs=/.test(document.cookie);
-      a = {n: seen ? 0 : 1, r: Math.floor(Math.random()*100)};
+      a = kept[1] ? {n:1, r: kept[1]==="limited" ? 0 : 100, t:kept[2]} : {n: seen ? 0 : 1, r: Math.floor(Math.random()*100), t: plusMtToday()}; // t: the day it rolled
       localStorage.setItem("pr_plusPilot", JSON.stringify(a));
     }
-    return a.n === 1 && a.r < pct;
+    const on = a.n === 1 && a.r < pct;
+    if(on && !a.g){ a.g = 1; localStorage.setItem("pr_plusPilot", JSON.stringify(a)); } // g: has been on the free days
+    return on;
   }catch(e){ return false; }
+}
+// ── Advance notice (src/plus-notice.js). null = nothing shows. Keep both dates in sync.
+//    Preview the card and the sheet any time with ?ff_plus_notice=1
+const PLUS_START_DATE = null; // "YYYY-MM-DD", Mountain time
+const PLUS_NOTICE_DAYS = 14;  // the least warning anyone already using Playroute gets
+const PLUS_NOTICE_KEY = "pr_plusNotice"; // {start, seen: first shown (ms), a: early card closed, b: last-week card closed}
+function plusNoticePreview(){ try{ return new URLSearchParams(location.search).has("ff_plus_notice"); }catch(e){ return false; } }
+function plusStartDate(){ return PLUS_START_DATE || (plusNoticePreview() ? new Date(Date.now()+40*864e5).toISOString().slice(0,10) : null); }
+function plusNoticeState(){
+  let s = null; try{ s = JSON.parse(localStorage.getItem(PLUS_NOTICE_KEY) || "null"); }catch(e){}
+  // A moved date is news: show the card again, but keep when they first heard.
+  return s && s.start===plusStartDate() ? s : {start:plusStartDate(), seen:(s && s.seen) || null};
+}
+function savePlusNotice(s){ if(plusNoticePreview()) return; try{ localStorage.setItem(PLUS_NOTICE_KEY, JSON.stringify(s)); }catch(e){} }
+const plusMtToday = ()=> new Date().toLocaleDateString("en-CA",{timeZone:"America/Denver"});
+// The day this browser moves to today-and-tomorrow: the start date, or 14 days after they first saw the notice.
+function plusMyStart(){
+  const start = plusStartDate(); if(!start) return null;
+  const own = new Date((plusNoticeState().seen || Date.now()) + PLUS_NOTICE_DAYS*864e5).toLocaleDateString("en-CA",{timeZone:"America/Denver"});
+  return own > start ? own : start;
+}
+function plusGraceOver(){
+  try{
+    let a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null");
+    if(!a){ plusPilotGated(0); a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null"); }
+    if(!a) return false;        // can't tell who this is: don't limit
+    if(a.g || (a.n===1 && a.t >= plusStartDate())) return true; // already on the free days, or first came after the start
+    return !!plusNoticeState().seen && plusMtToday() >= plusMyStart();
+  }catch(e){ return false; }
+}
+function plusDayLabel(d){ return new Date(d+"T12:00:00Z").toLocaleDateString("en-US",{timeZone:"UTC",weekday:"long",month:"long",day:"numeric"}); }
+function initPlusNotice(){
+  const el = document.getElementById("plusNotice"), start = plusStartDate();
+  if(!el || !start) return;
+  const about = document.getElementById("aboutPlusNotice"); if(about) about.hidden = false;
+  if(plusIsMember() || plusGateOn()) return; // already joined, or already on the free days
+  const s = plusNoticeState(), mine = plusMyStart(), today = plusMtToday();
+  if(today >= mine && s.seen) return;
+  const last = Math.round((Date.parse(mine)-Date.parse(today))/864e5) <= 7;
+  if(last ? s.b : s.a) return;
+  if(!s.seen){ s.seen = Date.now(); savePlusNotice(s); }
+  el.innerHTML = `<section class="area-announce" role="region" aria-label="Playroute is changing">
+      <div class="area-announce-mark" aria-hidden="true">${PLUS_MARK_CAL}</div>
+      <div class="area-announce-body">
+        <div class="area-announce-eyebrow">${last?"Coming up":"A heads-up"}</div>
+        <h3 class="area-announce-title">Playroute is changing on ${plusDayLabel(mine)}</h3>
+        <p class="area-announce-text">Until then, nothing changes. After that, today and tomorrow stay free, and seeing further ahead is $20 a year.</p>
+        <div class="area-announce-actions">
+          <button type="button" class="area-announce-btn" onclick="openPlusSheet('notice','notice_card')">Details and feedback</button>
+          <button type="button" class="area-announce-later" onclick="dismissPlusNotice(${last})">Got it</button>
+        </div>
+      </div>
+      <button type="button" class="area-announce-close" aria-label="Dismiss" onclick="dismissPlusNotice(${last})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </section>`;
+  plusStep("notice");
+  ga("plus_notice_shown",{last_week:last, preview:plusNoticePreview()});
+}
+function dismissPlusNotice(last){
+  const s = plusNoticeState(); s[last?"b":"a"] = 1; savePlusNotice(s);
+  document.getElementById("plusNotice").innerHTML = "";
+  ga("plus_notice_dismiss",{last_week:!!last});
+}
+// Which group this browser is in, for admin > Growth: "limited" / "open" (new visitors in the pilot) or "regular".
+function plusGroup(){
+  try{ const a = JSON.parse(localStorage.getItem("pr_plusPilot") || "null"); return a && a.n===1 ? (a.g ? "limited" : "open") : "regular"; }catch(e){ return null; }
+}
+// One small write per step per page load; the server keeps only the first of each per browser. Never from previews.
+const _plusSteps = {};
+let plusBeaconSent; const plusBeacon = new Promise(r=>{ plusBeaconSent = r; }); // the pageview sets the visitor id, so steps wait for it
+function plusStep(step){
+  const group = plusGroup();
+  if(_plusSteps[step] || !group || plusPreview() || plusNoticePreview()) return;
+  _plusSteps[step] = 1;
+  plusBeacon.then(()=>fetch(`${API_BASE}/api/plus/step`, {method:"POST", keepalive:true, credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify({step, group})})).catch(()=>{});
+}
+let plusPilotOn = false; // a new-visitor pilot is running
+let plusFbChoice = null, plusFbSent = false;
+const PLUS_FB = [["join","I'd join"],["price","Costs too much"],["weekend","I need the weekend free"],["free","Today and tomorrow is enough"]];
+function plusFeedbackBlock(){
+  if(plusFbSent) return `<div class="plus-fb"><h3 class="plus-h">Thank you</h3><p class="plus-text" style="margin-top:4px">We read every note.</p></div>`;
+  return `<form class="plus-fb" onsubmit="event.preventDefault();sendPlusFeedback()">
+    <h3 class="plus-h">What do you think?</h3>
+    <div class="plus-choices" role="group" aria-label="Pick one if it fits">${PLUS_FB.map(([id,t])=>`<button type="button" class="plus-choice" data-c="${id}" aria-pressed="${plusFbChoice===id}" onclick="pickPlusFb('${id}')">${t}</button>`).join("")}</div>
+    <textarea id="plusFbText" maxlength="2000" placeholder="Anything else? (optional)" aria-label="Your feedback"></textarea>
+    <input id="plusFbEmail" type="email" autocomplete="email" placeholder="Email, if you'd like a reply (optional)" aria-label="Email, if you'd like a reply">
+    <p class="plus-msg err" id="plusFbMsg" role="alert" hidden></p>
+    <button type="submit" class="plus-go" id="plusFbBtn">Send feedback</button></form>`;
+}
+function pickPlusFb(id){
+  plusFbChoice = plusFbChoice===id ? null : id;
+  document.querySelectorAll(".plus-choice").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.c===plusFbChoice)));
+}
+async function sendPlusFeedback(){
+  const btn = document.getElementById("plusFbBtn"), msg = document.getElementById("plusFbMsg"); btn.disabled = true; msg.hidden = true;
+  try{
+    const r = await fetch(`${API_BASE}/api/plus/feedback${plusNoticePreview()?"?ff_plus_notice=1":""}`, {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({choice:plusFbChoice, message:document.getElementById("plusFbText").value, email:document.getElementById("plusFbEmail").value})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error || "That didn't send. Try again.");
+    plusFbSent = true; plusGa("plus_feedback",{choice:plusFbChoice||"none"});
+    document.querySelector(".plus-fb").outerHTML = plusFeedbackBlock(); plusSay("Thank you. We read every note.");
+  }catch(e){ msg.textContent = /fetch|network|load/i.test(e.message) ? "That didn't send. Check your connection and try again." : e.message; msg.hidden = false; btn.disabled = false; }
 }
 function plusIsMember(){ return !!(plusState && plusState.plus); }
 function plusQS(){ const p = plusPreview(); return p ? `ff_plus=${p}` : ""; }
@@ -3132,7 +3256,8 @@ async function loadPlus(){
   plusLoadFailed = !plusState && plusListTrimmed;
   plusConfirm = (plusState && plusState.confirm) || null;
   const ro = (plusState && plusState.rollout) || {stage:"off"};
-  plusGated = plusListTrimmed || ro.stage==="all" || (ro.stage==="pilot" && plusPilotGated(ro.pct));
+  plusPilotOn = ro.stage==="pilot";
+  plusGated = plusListTrimmed || ro.stage==="all" || (ro.stage==="grace" && plusGraceOver()) || (ro.stage==="pilot" && plusPilotGated(ro.pct));
   if(plusIsMember()){
     if(plusListTrimmed){
       try{
@@ -3183,7 +3308,7 @@ function buildPlusCard(){
   card.innerHTML = `<div class="sp-body"><div class="sp-label">After tomorrow</div>
     <div class="sp-text">${lead}<b>${more.count} more event${more.count===1?" is":"s are"}</b> posted${from?` from ${escapeHtml(from)} on`:""}.</div>
     <button type="button" class="sp-btn" onclick="openPlusSheet('pitch','feed_card')">See them with Plus</button></div>`;
-  if(!buildPlusCard._seen){ buildPlusCard._seen = true; plusGa("plus_gate_view",{locked_count:more.count}); }
+  if(!buildPlusCard._seen){ buildPlusCard._seen = true; plusGa("plus_gate_view",{locked_count:more.count}); plusStep("gate"); }
   return card;
 }
 
@@ -3197,6 +3322,7 @@ function openPlusSheet(step, from){
   if(!step) step = plusIsMember() ? "account" : (plusState && plusState.signed_in ? "checkout" : "pitch");
   renderPlusStep(step);
   plusGa("plus_sheet_open",{step, from:from||"unknown"});
+  if(step==="pitch" || step==="notice") plusStep(step==="notice" ? "details" : "sheet");
   document.addEventListener("keydown", plusKeydown);
 }
 function closePlusSheet(){
@@ -3251,7 +3377,7 @@ function renderPlusStep(step, msg, isErr){
           <button type="submit" id="plusSendBtn">Get started</button>
         </form>${note}
         <p class="plus-fine">We'll email a 6-digit code. No password.</p>
-        <div class="plus-actions"><button type="button" class="plus-later" onclick="closePlusSheet()">Not now</button></div>${plusPreviewLine()}`;
+        <div class="plus-actions"><button type="button" class="plus-later" onclick="closePlusSheet()">Not now</button><button type="button" class="plus-later" onclick="renderPlusStep('notice')">Tell us what you think</button></div>${plusPreviewLine()}`;
     if(step==="email") focusSel = "#plusEmailInput";
   } else if(step==="code"){
     title.textContent = "Check your email";
@@ -3274,6 +3400,14 @@ function renderPlusStep(step, msg, isErr){
     title.textContent = "You're all set";
     html = plusRow(PLUS_MARK_CAL, `Everything past tomorrow is in your feed now. You'll stay signed in on this device.`)
       + `${note}<button type="button" class="plus-go" onclick="plusSeeAhead()">Show me</button>${plusPreviewLine()}`;
+  } else if(step==="notice"){
+    const mine = plusMyStart();
+    title.textContent = "What's changing";
+    html = `<div class="plus-why">
+        <p class="plus-text">${mine ? `From <b>${plusDayLabel(mine)}</b>, the` : "The"} free calendar covers today and tomorrow. Plus, at <b>$20 a year</b>, shows the weekend and everything after it. It pays for keeping the calendar up to date.</p>
+        <div><h3 class="plus-h">Always free</h3><ul class="plus-list"><li>Every event today and tomorrow</li><li>Playgrounds and hikes</li><li>The Sunday email, with the week ahead</li><li>Any event a friend shares with you</li></ul></div>
+        <p class="plus-text">You won't be signed up or charged for anything unless you choose Plus.</p>
+      </div>${plusFeedbackBlock()}`;
   } else if(step==="confirming"){
     // Paid, but not confirmed yet. Never offer to buy again from here.
     title.textContent = "Finishing up";
@@ -3334,7 +3468,7 @@ async function plusCheckout(kind){
   const btn = document.getElementById("plusPayBtn"); if(btn) btn.disabled = true;
   try{
     const d = await plusPost("/api/plus/checkout", {kind});
-    plusGa("plus_checkout_start",{kind:d.kind||kind});
+    plusGa("plus_checkout_start",{kind:d.kind||kind}); plusStep("checkout");
     location.href = d.url;
   }catch(err){ renderPlusStep(/sign in/i.test(err.message)?"email":"checkout", err.message, true); }
 }
@@ -3362,7 +3496,7 @@ async function plusRefreshFeed(){
 async function plusRecheck(){
   const btn = document.getElementById("plusRecheckBtn"); if(btn) btn.disabled = true;
   await plusRefreshFeed();
-  if(plusIsMember()){ plusCheckoutId = null; plusGa("plus_purchase"); renderPlusStep("welcome"); }
+  if(plusIsMember()){ plusCheckoutId = null; plusGa("plus_purchase"); plusStep("paid"); renderPlusStep("welcome"); }
   else renderPlusStep("confirming","Not confirmed yet. Give it a minute and check again.");
 }
 function plusSeeAhead(){
@@ -3372,6 +3506,13 @@ function plusSeeAhead(){
 }
 // Returning from email link, checkout or billing: ?plus=signed-in|welcome|canceled|already|account|signin
 function handlePlusReturn(){
+  // The Sunday email's link to the notice.
+  if(new URLSearchParams(location.search).get("plus")==="notice" && plusStartDate()){
+    const q = new URLSearchParams(location.search); q.delete("plus"); const s = q.toString();
+    history.replaceState(null, "", location.pathname + (s ? "?"+s : "") + location.hash);
+    const st = plusNoticeState(); if(!st.seen){ st.seen = Date.now(); savePlusNotice(st); }
+    openPlusSheet("notice","email"); return;
+  }
   if(!plusAvailable()) return;
   const params = new URLSearchParams(location.search);
   const r = params.get("plus"); if(!r) return;
@@ -3380,7 +3521,7 @@ function handlePlusReturn(){
   const qs = params.toString();
   history.replaceState(null, "", location.pathname + (qs ? "?"+qs : "") + location.hash);
   if(r==="welcome"){
-    if(plusIsMember()){ plusCheckoutId = null; plusGa("plus_purchase"); openPlusSheet("welcome","return"); }
+    if(plusIsMember()){ plusCheckoutId = null; plusGa("plus_purchase"); plusStep("paid"); openPlusSheet("welcome","return"); }
     // Stripe can hand back to a different browser than the one that signed in.
     else if(plusState && !plusState.signed_in){ openPlusSheet("email","return"); renderPlusStep("email","Payment received. Sign in with the email you used for Plus to open your events."); }
     else openPlusSheet("confirming","return");

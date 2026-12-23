@@ -1,5 +1,6 @@
 import { adminAuthorized } from "./admin-auth.js";
 import { DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
+import { noticePhase, PLUS_START_DATE } from "./plus-notice.js";
 // Playroute Plus: free = today and tomorrow, Plus ($20/year) = everything ahead.
 //
 // Feature-flagged. While PLUS_PUBLIC is false nothing changes for visitors;
@@ -61,13 +62,18 @@ export function stripeReady(env) {
 // Who gets the free-window limit once PLUS_PUBLIC is on. PLUS_ROLLOUT (Worker var):
 //   unset / "off"  nobody, and new checkouts are closed (the stop switch; members keep Plus)
 //   "1".."100"     that share of NEW visitors; everyone who had already used Playroute keeps it all
-//   "all"          everyone
+//   "all"          everyone, but only from PLUS_START_DATE (src/plus-notice.js). For its first
+//                  30 days ("grace") the app trims, so late readers of the notice get their 14 days
 // Stripe not ready = off, so events are never locked with no way to pay.
-export function plusRollout(env, mode) {
+export function plusRollout(env, mode, nowMs = Date.now(), start = PLUS_START_DATE) {
   if (isPreview(mode)) return { stage: "all", pct: 100 };
   const v = String(env.PLUS_ROLLOUT ?? "").trim().toLowerCase();
   if (mode !== "live" || !stripeReady(env)) return { stage: "off", pct: 0 };
-  if (v === "all") return { stage: "all", pct: 100 };
+  if (v === "all") {
+    const phase = noticePhase(nowMs, start);
+    if (phase === "started") return { stage: "all", pct: 100 };
+    return phase === "grace" ? { stage: "grace", pct: 100 } : { stage: "off", pct: 0 };
+  }
   const n = /^\d{1,3}%?$/.test(v) ? parseInt(v, 10) : 0;
   return n > 0 ? { stage: "pilot", pct: Math.min(n, 100) } : { stage: "off", pct: 0 };
 }

@@ -471,6 +471,13 @@
   <section class="view" id="view-growth" data-view="growth">
     <header class="view-head"><div><p class="eyebrow">Audience and engagement</p><h1>Growth</h1></div></header>
     <div class="cols">
+  <div class="card" id="plusFeedbackCard">
+    <h2>🧪 Plus rollout and feedback</h2>
+    <div id="plusPilotOutput"></div>
+    <p id="plusFeedbackIntro">Answers from the "What's changing" screen in the app.</p>
+    <button class="btn-sm ghost" onclick="loadPlusFeedback()">Refresh</button>
+    <div id="plusFeedbackOutput" style="margin-top:8px;"><div class="pending-empty">Open this view to load.</div></div>
+  </div>
   <div class="card" id="plusRenewalsCard">
     <h2>💳 Plus memberships &amp; renewals</h2>
     <p>Every membership renewing soon, and whether its renewal email went out. The required notice goes 38 days before each yearly renewal (Colorado allows 25–40), plus a reminder 7 days out. Test memberships only get emails if their address is in <code>PLUS_TEST_EMAILS</code>.</p>
@@ -1283,6 +1290,40 @@ async function loadStats(){
   }
 }
 
+// ── Plus notice feedback (src/plus-notice.js handleAdminPlusFeedback). Visitors' own words: always textContent.
+async function loadPlusFeedback(){
+  const box = document.getElementById('plusFeedbackOutput');
+  try{
+    const r = await fetch('/api/admin/plus/feedback'); const d = await r.json();
+    if(!r.ok) throw new Error(d.error || 'HTTP '+r.status);
+    document.getElementById('plusFeedbackIntro').textContent = d.start
+      ? `Plus starts ${d.start}. Answers from the "What's changing" screen in the app.` : `No start date is set, so families don't see the notice yet.`;
+    const g = Object.fromEntries(d.pilot.groups.map(x=>[x.grp,x])), st = (grp,step)=>(d.pilot.steps.find(x=>x.grp===grp&&x.step===step)||{n:0}).n;
+    const back = (x)=> x && x.week_old ? `${Math.round(100*x.came_back/x.week_old)}% (${x.came_back} of ${x.week_old})` : 'too early';
+    const row = (name,cells)=>`<tr><td>${name}</td>${cells.map(c=>`<td>${c}</td>`).join('')}</tr>`;
+    document.getElementById('plusPilotOutput').innerHTML = `<div style="overflow-x:auto"><table class="mini-table"><tr><th></th><th>New, limited</th><th>New, everything free</th><th>Regulars</th></tr>
+      ${row('Visitors in the test',[(g.limited||{visitors:0}).visitors,(g.open||{visitors:0}).visitors,'—'])}
+      ${row('Came back (after 7+ days)',[back(g.limited),back(g.open),'—'])}
+      ${row('Saw the advance notice',['limited','open','regular'].map(x=>st(x,'notice')))}
+      ${row('Opened the details',['limited','open','regular'].map(x=>st(x,'details')))}
+      ${row('Saw the locked card',['limited','open','regular'].map(x=>st(x,'gate')))}
+      ${row('Opened the Plus offer',['limited','open','regular'].map(x=>st(x,'sheet')))}
+      ${row('Started checkout',['limited','open','regular'].map(x=>st(x,'checkout')))}
+      ${row('Paid',['limited','open','regular'].map(x=>st(x,'paid')))}</table></div>`;
+    box.textContent = '';
+    const total = d.counts.reduce((a,c)=>a+c.n,0);
+    const line = document.createElement('p');
+    line.textContent = total ? Object.entries(d.choices).map(([k,t])=>`${t}: ${(d.counts.find(c=>c.choice===k)||{n:0}).n}`).join(' · ') : 'No answers yet.';
+    box.appendChild(line);
+    d.notes.filter(n=>n.message||n.email).forEach(n=>{
+      const el = document.createElement('div'); el.style.cssText = 'padding:8px 0;border-top:1px solid var(--line,#ddd);white-space:pre-wrap;';
+      el.textContent = n.message || '(no message)';
+      const meta = document.createElement('div'); meta.className = 'fine';
+      meta.textContent = [plusDate(n.created_at), d.choices[n.choice], n.email, n.source==='preview'?'preview':''].filter(Boolean).join(' · ');
+      el.appendChild(meta); box.appendChild(el);
+    });
+  }catch(e){ box.textContent = "Couldn't load feedback: "+e.message; }
+}
 // ── Plus memberships & renewals (src/plus.js handleAdminPlusRenewals).
 async function plusAdminFetch(opts){
   const days = (document.getElementById('plusRenewalDays')||{}).value || 60;
@@ -2055,7 +2096,7 @@ const viewLoaded = {};
 const VIEW_LOADERS = {
   review: () => { loadPendingEvents(); loadReviewFeedback(); renderAddEventForm(); },
   pipeline: () => { loadSources(); loadFreshness(); loadWeeklyDiscovery(); loadArchiveStatus(); },
-  growth: () => { loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
+  growth: () => { loadPlusFeedback(); loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
   experiments: () => loadRecExperiment(),
   content: () => loadPlaygroundsForPhoto(),
   partners: () => pkLoad(),

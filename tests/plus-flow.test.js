@@ -203,7 +203,6 @@ test("rollout: nothing locks unless live Stripe is ready and the variable says s
   assert.deepEqual(at({ ...ready, PLUS_ROLLOUT: "10" }), { stage: "pilot", pct: 10 });
   assert.equal(at({ ...ready, PLUS_ROLLOUT: "banana" }).stage, "off");
   assert.equal(P.serverGates({ ...ready, PLUS_ROLLOUT: "50" }, "live"), false);
-  assert.equal(P.serverGates({ ...ready, PLUS_ROLLOUT: "all" }, "live"), true);
   assert.equal(P.serverGates(ready, "off"), false);
   assert.equal(P.serverGates({}, "preview-free"), true);
 });
@@ -347,4 +346,14 @@ test("a refund that arrives while Stripe is down is retried", async (t) => {
   a.stripe.down = false;
   assert.equal((await refund(a, ch, "evt_r")).refunded, true);
   assert.equal((await a.me(c)).plus, false);
+});
+
+test("everyone is limited only after a dated notice, then a 30-day tail for latecomers", () => {
+  const env = { STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PRICE_ID: "p", STRIPE_WEBHOOK_SECRET: "w", PLUS_ROLLOUT: "all" };
+  const at = (iso, start = "2027-02-01") => P.plusRollout(env, "live", Date.parse(iso), start).stage;
+  assert.equal(at("2027-06-01T12:00:00Z", null), "off"); // no date set: never
+  assert.equal(at("2027-02-01T06:30:00Z"), "off"); // 11:30 PM Jan 31 in Colorado
+  assert.equal(at("2027-02-01T07:30:00Z"), "grace");
+  assert.equal(at("2027-03-02T12:00:00Z"), "grace");
+  assert.equal(at("2027-03-03T12:00:00Z"), "all");
 });

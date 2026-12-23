@@ -457,6 +457,12 @@ keep reads proportional to traffic:
   a late webhook can't leave a payer locked out. Checkout reuses an open session and refuses when a live subscription exists; cards and wallets only.
   Previews use Stripe only with a test key. **Refunds:** a full refund of the current year's payment (`charge.refunded`, must be enabled on the Stripe webhook) cancels the
   subscription at Stripe and ends access (`endRefundedMembership`). Partial refunds, earlier years and Ko-fi payments (same Stripe account) are ignored.
+  **Notice before everyone is limited** (owner, 2026-12-22: current families are limited too, with plenty of warning; `src/plus-notice.js`):
+  set `PLUS_START_DATE` there and in public/index.html (a test checks they match). Until then: a dated card (again in the last week), a
+  row in About, a "What's changing" sheet with feedback, and a strip in the Sunday email (`?plus=notice`). `PLUS_ROLLOUT=all` does nothing before the date;
+  for 30 days after it (`grace`) the app trims and each earlier browser keeps everything until 14 days after it first saw the card
+  (`pr_plusNotice`). Preview: `?ff_plus_notice=1`. Feedback: `/api/plus/feedback` -> D1 `plus_feedback`.
+  Pilot groups (`limited` / `open` / `regular`) and first-time steps go to D1 `plus_funnel`, keyed by the pr_fs id. Read both in admin > Growth.
   Sign-in codes: 5/hour per address, 20 per connection (`ip_hash`, daily-changing, purged after 2 days), 300 site-wide.
   Tests: `tests/plus-flow.test.js` runs the whole flow on real SQL (`tests/helpers/d1.js`) with a stand-in Stripe (`tests/helpers/stripe.js`).
   GA4: plus_gate_view, plus_sheet_open, plus_signup_start, plus_code_sent, plus_signed_in, plus_checkout_start,
