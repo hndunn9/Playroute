@@ -8,17 +8,19 @@ import * as P from "../src/plus.js";
 
 const SITE = "https://playroute.co";
 const Q = "?ff_plus=1";
+// Before launch these run through the preview; after (PLUS_PUBLIC on) they run as the live site.
+const LIVE = P.PLUS_PUBLIC, SOURCE = LIVE ? "stripe" : "stripe_test";
 
 function setup(t, over = {}) {
-  const stripe = fakeStripe(), mails = [];
+  const stripe = fakeStripe(LIVE), mails = [];
   const real = globalThis.fetch;
   globalThis.fetch = stripe.fetch;
   t.after(() => { globalThis.fetch = real; });
   t.mock.method(console, "error", () => {});
   const env = {
-    DB: fakeD1(["2026-12-13-playroute-plus.sql", "2026-12-13-plus-renewal-notices.sql", "2026-12-22-plus-login-limits.sql"],
+    DB: fakeD1(["2026-12-13-playroute-plus.sql", "2026-12-13-plus-renewal-notices.sql", "2026-12-22-plus-login-limits.sql", "2026-12-22-plus-feedback.sql"],
       "CREATE TABLE subscribers (id INTEGER PRIMARY KEY, email TEXT UNIQUE, active INTEGER, unsubscribed_at TEXT);"),
-    STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PRICE_ID: "price_1", STRIPE_WEBHOOK_SECRET: "whsec_t", ...over
+    STRIPE_SECRET_KEY: LIVE ? "sk_live_x" : "sk_test_x", STRIPE_PRICE_ID: "price_1", STRIPE_WEBHOOK_SECRET: "whsec_t", PLUS_ROLLOUT: "50", ...over
   };
   const send = async (_e, to, _h, text) => { mails.push({ to, text }); };
   const req = (path, { cookie, body, ip = "1.1.1.1", method = "POST" } = {}) => [
@@ -35,7 +37,7 @@ function setup(t, over = {}) {
     },
     checkout: async (cookie) => (await P.handlePlusCheckout(...req("/api/plus/checkout" + Q, { cookie, body: { kind: "stripe" } }))).json(),
     me: async (cookie, cs) => (await P.handlePlusMe(...req("/api/plus/me" + Q + (cs ? `&checkout=${cs}` : ""), { cookie, method: "GET" }))).json(),
-    async hook(type, object, created = 100, id = `evt_${++stripe.n}`, livemode = false) {
+    async hook(type, object, created = 100, id = `evt_${++stripe.n}`, livemode = LIVE) {
       const body = JSON.stringify({ id, type, created, livemode, data: { object } });
       const ts = Math.floor(Date.now() / 1000);
       const v1 = createHmac("sha256", env.STRIPE_WEBHOOK_SECRET).update(`${ts}.${body}`).digest("hex");
@@ -107,7 +109,7 @@ test("cancelling a duplicate subscription doesn't switch off the one in use", as
   await a.hook("customer.subscription.created", a.stripe.sub("sub_a", "active", "cus_x", 1), 100);
   await a.hook("customer.subscription.created", a.stripe.sub("sub_b", "active", "cus_x", 1), 101);
   await a.hook("customer.subscription.deleted", a.stripe.sub("sub_b", "canceled", "cus_x", 1), 102);
-  assert.deepEqual(a.ent(), { status: "active", source: "stripe_test", sub: "sub_a" });
+  assert.deepEqual(a.ent(), { status: "active", source: SOURCE, sub: "sub_a" });
 });
 
 test("cancelled, then joined again: the new subscription takes over", async (t) => {
@@ -127,7 +129,7 @@ test("cancelled, then joined again: the new subscription takes over", async (t) 
 
 test("a stale expired row can't block a new purchase", async (t) => {
   const a = setup(t), c = await a.signIn();
-  a.env.DB.raw.exec("INSERT INTO plus_entitlements (user_id,status,source,current_period_end,stripe_subscription_id,updated_at) VALUES (1,'active','stripe_test','2025-01-01T00:00:00Z','sub_old','x')");
+  a.env.DB.raw.exec("INSERT INTO plus_entitlements (user_id,status,source,current_period_end,stripe_subscription_id,updated_at) VALUES (1,'active','" + SOURCE + "','2025-01-01T00:00:00Z','sub_old','x')");
   const cs = csOf((await a.checkout(c)).url);
   a.stripe.pay(cs);
   assert.equal((await a.me(c, cs)).plus, true);
@@ -163,7 +165,7 @@ test("a bank debit that hasn't cleared grants nothing", async (t) => {
   assert.equal(a.ent().status, undefined);
 });
 
-test("a preview never charges a card once the live key is in", async (t) => {
+test("a preview never charges a card once the live key is in", { skip: LIVE && "previews are off" }, async (t) => {
   const a = setup(t, { STRIPE_SECRET_KEY: "sk_live_x" }), c = await a.signIn();
   assert.equal((await a.me(c)).checkout, "mock");
   assert.equal((await a.checkout(c)).kind, "mock");
@@ -174,7 +176,7 @@ test("test pages can't touch a real membership", async (t) => {
   a.env.DB.raw.exec("INSERT INTO plus_entitlements (user_id,status,source,current_period_end,stripe_subscription_id,updated_at) VALUES (1,'active','stripe','2099-01-01T00:00:00Z','sub_live','x')");
   const form = new Request(SITE + "/plus/mock-billing" + Q, { method: "POST", headers: { Cookie: c, "Content-Type": "application/x-www-form-urlencoded" }, body: "action=end_now" });
   assert.equal((await P.handleMockBilling(form, a.env, new URL(form.url))).status, 404);
-  await a.hook("customer.subscription.updated", a.stripe.sub("sub_t", "canceled", "cus_x", 1));
+  await a.hook("customer.subscription.updated", a.stripe.sub("sub_t", "canceled", "cus_x", 1), 100, undefined, false);
   assert.equal(a.ent().status, "active");
 });
 
@@ -202,8 +204,7 @@ test("rollout: nothing locks unless live Stripe is ready and the variable says s
   assert.equal(at({ ...ready, PLUS_ROLLOUT: "all", STRIPE_SECRET_KEY: "sk_test_x" }).stage, "off");
   assert.deepEqual(at({ ...ready, PLUS_ROLLOUT: "10" }), { stage: "pilot", pct: 10 });
   assert.equal(at({ ...ready, PLUS_ROLLOUT: "banana" }).stage, "off");
-  assert.equal(P.serverGates({ ...ready, PLUS_ROLLOUT: "50" }, "live"), false);
-  assert.equal(P.serverGates({ ...ready, PLUS_ROLLOUT: "all" }, "live"), true);
+  assert.equal(P.serverGates({ ...ready, PLUS_ROLLOUT: "all" }, "live"), false); // the app trims, per browser
   assert.equal(P.serverGates(ready, "off"), false);
   assert.equal(P.serverGates({}, "preview-free"), true);
 });
@@ -347,4 +348,124 @@ test("a refund that arrives while Stripe is down is retried", async (t) => {
   a.stripe.down = false;
   assert.equal((await refund(a, ch, "evt_r")).refunded, true);
   assert.equal((await a.me(c)).plus, false);
+});
+
+test("everyone is limited only after a dated notice, then a 30-day tail for latecomers", () => {
+  const env = { STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PRICE_ID: "p", STRIPE_WEBHOOK_SECRET: "w", PLUS_ROLLOUT: "all" };
+  const at = (iso, start = "2027-02-01") => P.plusRollout(env, "live", Date.parse(iso), start).stage;
+  assert.equal(at("2027-06-01T12:00:00Z", null), "off"); // no date set: never
+  assert.equal(at("2027-02-01T06:30:00Z"), "off"); // 11:30 PM Jan 31 in Colorado
+  assert.equal(at("2027-02-01T07:30:00Z"), "grace");
+  assert.equal(at("2027-03-02T12:00:00Z"), "grace");
+  assert.equal(at("2027-03-03T12:00:00Z"), "all");
+});
+
+// ---- Pay first: email, pay, signed in, no code ----
+function buyer(a, ip = "1.1.1.1") { // one browser, with its own cookies
+  const jar = {};
+  const keep = (r) => { for (const c of r.headers.getSetCookie()) { const [k, v] = c.split(";")[0].split("="); if (/Max-Age=0/.test(c)) delete jar[k]; else jar[k] = v; } return r; };
+  const h = () => ({ "CF-Connecting-IP": ip, Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join("; ") });
+  const send = async (_e, to, _h, text) => { a.mails.push({ to, text }); };
+  return {
+    jar,
+    async join(email) {
+      const url = new URL(SITE + "/api/plus/checkout" + Q);
+      return keep(await P.handlePlusCheckout(new Request(url, { method: "POST", headers: h(), body: JSON.stringify({ email, kind: "stripe" }) }), a.env, url, send)).json();
+    },
+    async back(cs) {
+      const url = new URL(SITE + "/api/plus/me" + Q + (cs ? `&checkout=${cs}` : ""));
+      return keep(await P.handlePlusMe(new Request(url, { headers: h() }), a.env, url)).json();
+    }
+  };
+}
+
+test("pay first: signed in on return with no code, and still signed in later", async (t) => {
+  const a = setup(t), b = buyer(a);
+  const cs = csOf((await b.join("New@Example.com")).url);
+  assert.equal((await b.back(cs)).confirm, "pending");
+  a.stripe.pay(cs);
+  const me = await b.back(cs);
+  assert.deepEqual([me.confirm, me.plus, me.email], ["ok", true, "new@example.com"]);
+  assert.equal(b.jar.pr_claim, undefined); // used up
+  assert.equal((await b.back()).plus, true);
+  assert.equal(a.mails.length, 0);
+  // Renewals, cancels and refunds can find them.
+  const sub = Object.values(a.stripe.subs)[0];
+  assert.equal(sub.metadata.user_id, "1");
+  sub.status = "canceled";
+  await a.hook("customer.subscription.deleted", sub, 200);
+  assert.equal((await b.back()).plus, false);
+});
+
+test("pay first works whichever arrives first, the webhook or the browser", async (t) => {
+  const a = setup(t), b = buyer(a);
+  const cs = csOf((await b.join("new@example.com")).url);
+  a.stripe.pay(cs);
+  assert.equal((await a.hook("checkout.session.completed", a.stripe.sessions[cs], 100)).adopted, "ok");
+  assert.equal((await b.back(cs)).plus, true);
+  await a.hook("checkout.session.completed", a.stripe.sessions[cs], 101); // again, late
+  assert.equal((await b.back()).plus, true); // doesn't sign them out
+  assert.equal(a.env.DB.raw.prepare("SELECT COUNT(*) n FROM subscribers").get().n, LIVE ? 1 : 0); // test money: not on the list
+});
+
+test("typing a member's email opens nothing: a code goes to the real owner", async (t) => {
+  const a = setup(t), owner = buyer(a), thief = buyer(a, "6.6.6.6");
+  const cs = csOf((await owner.join("mom@example.com")).url);
+  a.stripe.pay(cs);
+  await owner.back(cs);
+  const r = await thief.join("mom@example.com");
+  assert.deepEqual([r.needs, r.url], ["code", undefined]);
+  assert.equal(a.mails.at(-1).to, "mom@example.com");
+  assert.equal((await thief.back()).signed_in, false);
+  // Nor does knowing her checkout id, with no cookie or with someone else's.
+  assert.equal((await thief.back(cs)).confirm, "signed_out");
+  await thief.join("thief@example.com");
+  const me = await thief.back(cs);
+  assert.deepEqual([me.confirm, me.plus], ["signed_out", false]);
+});
+
+test("a past member with old billing also needs a code", async (t) => {
+  const a = setup(t), b = buyer(a);
+  a.env.DB.raw.exec("INSERT INTO plus_users (email, stripe_customer_id) VALUES ('old@example.com','cus_old')");
+  assert.equal((await b.join("old@example.com")).needs, "code");
+});
+
+test("a sign-in made before someone's first payment ends when they pay", async (t) => {
+  const a = setup(t), early = await a.signIn("later@example.com"), b = buyer(a, "3.3.3.3");
+  const cs = csOf((await b.join("later@example.com")).url);
+  a.stripe.pay(cs);
+  assert.equal((await b.back(cs)).plus, true);
+  assert.equal((await a.me(early)).signed_in, false);
+});
+
+test("two taps share one checkout; changing the email closes the first", async (t) => {
+  const a = setup(t), b = buyer(a);
+  const one = await b.join("a@example.com"), two = await b.join("a@example.com");
+  assert.equal(one.url, two.url);
+  const three = await b.join("b@example.com");
+  assert.notEqual(three.url, one.url);
+  assert.equal(a.stripe.sessions[csOf(one.url)].status, "expired");
+  a.stripe.pay(csOf(three.url));
+  assert.match((await b.join("b@example.com")).url, /plus=welcome/); // paid already: no second checkout
+});
+
+test("two phones pay with one new email: one membership, and the owner is told to refund the other", async (t) => {
+  const a = setup(t), b1 = buyer(a), b2 = buyer(a, "2.2.2.2");
+  const c1 = csOf((await b1.join("us@example.com")).url), c2 = csOf((await b2.join("us@example.com")).url);
+  a.stripe.pay(c1); assert.equal((await b1.back(c1)).plus, true);
+  const extra = a.stripe.pay(c2);
+  const me = await b2.back(c2);
+  assert.deepEqual([me.confirm, me.signed_in], ["exists", false]);
+  await a.hook("checkout.session.completed", a.stripe.sessions[c2], 100);
+  const alerts = a.env.DB.raw.prepare("SELECT message FROM plus_feedback WHERE source = 'alert'").all();
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].message, new RegExp(extra));
+  assert.equal((await b1.back()).plus, true);
+});
+
+test("a Ko-fi checkout in the same Stripe account never becomes a Plus membership", async (t) => {
+  const a = setup(t);
+  a.stripe.sub("sub_k", "active", "cus_k", "");
+  assert.equal((await a.hook("checkout.session.completed", { id: "cs_k", customer: "cus_k", subscription: "sub_k", payment_status: "paid", customer_details: { email: "fan@example.com" } })).unmatched, true);
+  assert.equal(a.env.DB.raw.prepare("SELECT COUNT(*) n FROM plus_users").get().n, 0);
 });

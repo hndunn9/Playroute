@@ -27,6 +27,7 @@ import { renderCardPng } from "./og-render.js";
 import { DAY_PAGE_HORIZON, pickDayPage, eventsBetween, rollNotice, dayParts, countByCity } from "./day-pages.js";
 import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
 import { PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
+import { digestPlusNoticeHtml, digestPlusNoticeText, handlePlusFeedback, handleAdminPlusFeedback, handlePlusStep, recordPlusStep } from "./plus-notice.js";
 import { adminGate } from "./admin-auth.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
@@ -2985,10 +2986,11 @@ async function handlePageView(request, env) {
   let source = null;
   let sawRecommended = 0;
   let experimentArm = null, experimentSessionId = null;
-  let hadLocal = false;
+  let hadLocal = false, plusGroup = null;
   try {
     const body = await request.json();
     if (body && body.hadLocal) hadLocal = true;
+    if (body && ["limited", "open"].includes(body.plusGroup)) plusGroup = body.plusGroup;
     if (body && body.source) source = String(body.source).slice(0, 50);
     // Adoption tracking for the "Recommended for you" feature -- fed by
     // whether renderFeed() actually rendered the section this load (see
@@ -3022,9 +3024,11 @@ async function handlePageView(request, env) {
     ).bind(experimentSessionId, experimentArm, sawRecommended).run();
   }
   const fs = await touchFirstSeen(request, env, hadLocal);
-  return Response.json({ ok: true }, {
-    headers: { ...CORS_HEADERS, "Set-Cookie": firstSeenCookieHeader(fs) },
-  });
+  if (plusGroup) await recordPlusStep(env, fs.id, plusGroup, "assigned"); // only sent while a Plus pilot runs
+  const headers = new Headers({ ...CORS_HEADERS, "Set-Cookie": firstSeenCookieHeader(fs) });
+  // Remembers a pilot visitor's group past Safari's 7-day localStorage limit (server-set, no personal data).
+  if (plusGroup) headers.append("Set-Cookie", `pr_pg=${plusGroup}.${fs.first}; Max-Age=${FS_MAX_AGE}; Path=/; Secure; SameSite=Lax`);
+  return Response.json({ ok: true }, { headers });
 }
 
 // Admin > Tests: how many visitors are brand new each day vs. already known,
@@ -5129,6 +5133,7 @@ function buildDigestHtml(byDay, spotlight, eventsDiscovered, unsubscribeUrl, pic
       <p style="font-size:13px;color:#6B7268;margin:0;line-height:1.5;">${escapeHtml(intro)}</p>
     </div>
     <div style="padding:0 24px;">${ctaButton("Open Playroute")}</div>
+    ${digestPlusNoticeHtml()}
 
     ${digestPicksHtml(picks)}
     ${spotlightHtml}
@@ -5159,6 +5164,7 @@ function buildDigestHtml(byDay, spotlight, eventsDiscovered, unsubscribeUrl, pic
 
 function buildDigestText(byDay, spotlight, eventsDiscovered, picks = [], opts = {}) {
   const lines = ["This week on Playroute", opts.intro || DIGEST_DEFAULT_INTRO, "", `Open Playroute: ${DIGEST_SITE_URL}/?src=newsletter`, ""];
+  lines.push(...digestPlusNoticeText());
   lines.push(...digestPicksText(picks));
 
   if (spotlight.length) {
@@ -8167,13 +8173,16 @@ const worker = {
       if (url.pathname === "/api/plus/login" && request.method === "POST") return await handlePlusLogin(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/plus/verify" && request.method === "POST") return await handlePlusVerify(request, env, url);
       if (url.pathname === "/api/plus/logout" && request.method === "POST") return await handlePlusLogout(request, env, url);
-      if (url.pathname === "/api/plus/checkout" && request.method === "POST") return await handlePlusCheckout(request, env, url);
+      if (url.pathname === "/api/plus/checkout" && request.method === "POST") return await handlePlusCheckout(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/plus/portal" && request.method === "POST") return await handlePlusPortal(request, env, url);
       if (url.pathname === "/api/stripe-webhook" && request.method === "POST") return await handleStripeWebhook(request, env);
       if (url.pathname === "/plus/magic") return await handlePlusMagic(request, env, url);
       if (url.pathname === "/plus/mock-checkout") return await handleMockCheckout(request, env, url);
       if (url.pathname === "/plus/mock-billing") return await handleMockBilling(request, env, url);
       if (url.pathname === "/plus/cancel") return await handlePlusCancelLink(request, env, url);
+      if (url.pathname === "/api/plus/step" && request.method === "POST") return await handlePlusStep(request, env);
+      if (url.pathname === "/api/plus/feedback" && request.method === "POST") return await handlePlusFeedback(request, env, url);
+      if (url.pathname === "/api/admin/plus/feedback") return await handleAdminPlusFeedback(env);
       if (url.pathname === "/api/admin/plus/renewals") return await handleAdminPlusRenewals(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/playgrounds") return await handlePlaygrounds(env, url);
       if (url.pathname === "/api/hikes") return await handleHikes(env, url);
