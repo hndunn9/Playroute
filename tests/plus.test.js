@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  plusMode, gateOn, returnQS, splitFreeWindow, entitlementActive, normalizeEmail,
+  plusMode as plusModeReal, gateOn, returnQS, splitFreeWindow, entitlementActive, normalizeEmail,
   verifyStripeSignature, stripeForm, subscriptionFields, readCookie, sessionCookie,
   parseDbTime, randomCode, isTester
 } from "../src/plus.js";
@@ -10,6 +10,7 @@ import { occurrenceWithinDays } from "../src/scrape-horizon.js";
 const u = (q) => new URL("https://playroute.co/" + q);
 
 test("mode: off unless a preview param or the public flag", () => {
+  const plusMode = (url, on = false) => plusModeReal(url, on);
   assert.equal(plusMode(u("")), "off");
   assert.equal(plusMode(u("?ff_plus=free")), "preview-free");
   assert.equal(plusMode(u("?ff_plus=plus")), "preview-plus");

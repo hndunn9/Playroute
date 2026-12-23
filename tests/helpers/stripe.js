@@ -1,5 +1,5 @@
 // A stand-in for the parts of Stripe's API that src/plus.js calls.
-export function fakeStripe() {
+export function fakeStripe(live = false) {
   const s = { customers: {}, subs: {}, invoices: {}, sessions: {}, idem: {}, down: false, n: 0 };
   const yearOut = () => Math.floor(Date.now() / 1000) + 365 * 86400;
   s.sub = (id, status, customer, user) => (s.subs[id] = {
@@ -53,7 +53,7 @@ export function fakeStripe() {
     } else if (path === "checkout/sessions" && body) {
       const id = `cs_test_${++s.n}`;
       out = s.sessions[id] = {
-        id, status: "open", payment_status: "unpaid", livemode: false,
+        id, status: "open", payment_status: "unpaid", livemode: live,
         url: `${s.payUrl || "https://checkout.stripe.com"}/${id}`,
         customer: body.get("customer"), customer_email: body.get("customer_email"), client_reference_id: body.get("client_reference_id"),
         success_url: body.get("success_url"), cancel_url: body.get("cancel_url")
