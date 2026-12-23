@@ -50,7 +50,9 @@ export function digestPlusNoticeText(nowMs = Date.now(), start = PLUS_START_DATE
 }
 
 // ---------- Feedback ----------
-export const FEEDBACK_CHOICES = { join: "I'd join", price: "Costs too much", weekend: "I need the weekend free", free: "Today and tomorrow is enough" };
+// Only answers the owner acts on (2026-12-22): no price or free-weekend options, which
+// would imply those are up for a vote. People can still write that in the note.
+export const FEEDBACK_CHOICES = { yes: "Yes", no: "No" };
 const PER_HOUR = 5, PER_DAY_TOTAL = 300;
 const out = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 

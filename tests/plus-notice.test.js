@@ -30,16 +30,16 @@ function feedback() {
 
 test("feedback saves an answer, words, or both; email is optional", async () => {
   const { send, rows, env } = feedback();
-  assert.equal((await send({ choice: "price", message: " Too much for us ", email: "A@Example.com" })).status, 200);
-  assert.equal((await send({ choice: "join" }, "2.2.2.2", "?ff_plus_notice=1")).status, 200);
+  assert.equal((await send({ choice: "no", message: " Too much for us ", email: "A@Example.com" })).status, 200);
+  assert.equal((await send({ choice: "yes" }, "2.2.2.2", "?ff_plus_notice=1")).status, 200);
   assert.deepEqual(rows(), [
-    { choice: "price", message: "Too much for us", email: "a@example.com", source: "app" },
-    { choice: "join", message: null, email: null, source: "preview" }]);
+    { choice: "no", message: "Too much for us", email: "a@example.com", source: "app" },
+    { choice: "yes", message: null, email: null, source: "preview" }]);
   assert.equal((await send({})).status, 400);
   assert.equal((await send({ choice: "constructor" })).status, 400);
   assert.equal((await send({ message: "hi", email: "nope" })).status, 400);
   const admin = await (await N.handleAdminPlusFeedback(env)).json();
-  assert.deepEqual(admin.counts, [{ choice: "price", n: 1 }]); // previews aren't counted
+  assert.deepEqual(admin.counts, [{ choice: "no", n: 1 }]); // previews aren't counted
   assert.equal(admin.notes.length, 2);
 });
 

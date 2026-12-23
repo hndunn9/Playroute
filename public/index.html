@@ -3166,13 +3166,13 @@ function plusStep(step){
 }
 let plusPilotOn = false; // a new-visitor pilot is running
 let plusFbChoice = null, plusFbSent = false;
-const PLUS_FB = [["join","I'd join"],["price","Costs too much"],["weekend","I need the weekend free"],["free","Today and tomorrow is enough"]];
+const PLUS_FB = [["yes","Yes"],["no","No"]]; // keep in sync with FEEDBACK_CHOICES in src/plus-notice.js
 function plusFeedbackBlock(){
   if(plusFbSent) return `<div class="plus-fb"><h3 class="plus-h">Thank you</h3><p class="plus-text" style="margin-top:4px">We read every note.</p></div>`;
   return `<form class="plus-fb" onsubmit="event.preventDefault();sendPlusFeedback()">
-    <h3 class="plus-h">What do you think?</h3>
-    <div class="plus-choices" role="group" aria-label="Pick one if it fits">${PLUS_FB.map(([id,t])=>`<button type="button" class="plus-choice" data-c="${id}" aria-pressed="${plusFbChoice===id}" onclick="pickPlusFb('${id}')">${t}</button>`).join("")}</div>
-    <textarea id="plusFbText" maxlength="2000" placeholder="Anything else? (optional)" aria-label="Your feedback"></textarea>
+    <h3 class="plus-h">Would you join Plus for $20 a year?</h3>
+    <div class="plus-choices" role="group" aria-label="Would you join Plus for $20 a year?">${PLUS_FB.map(([id,t])=>`<button type="button" class="plus-choice" data-c="${id}" aria-pressed="${plusFbChoice===id}" onclick="pickPlusFb('${id}')">${t}</button>`).join("")}</div>
+    <textarea id="plusFbText" maxlength="2000" placeholder="Anything you'd like us to know? (optional)" aria-label="Your feedback"></textarea>
     <input id="plusFbEmail" type="email" autocomplete="email" placeholder="Email, if you'd like a reply (optional)" aria-label="Email, if you'd like a reply">
     <p class="plus-msg err" id="plusFbMsg" role="alert" hidden></p>
     <button type="submit" class="plus-go" id="plusFbBtn">Send feedback</button></form>`;
