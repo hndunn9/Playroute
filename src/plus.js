@@ -657,7 +657,7 @@ function mockAllowed(mode, env, sess) {
   return isPreview(mode) || isTester(env, sess?.email);
 }
 
-async function stripeApi(env, path, params, { method = "POST", idempotencyKey } = {}) {
+async function stripeApi(env, path, params, { method = "POST", idempotencyKey, version } = {}) {
   const form = stripeForm(params || {});
   const qs = method === "GET" && [...form].length ? `?${form}` : "";
   const res = await fetch(`https://api.stripe.com/v1/${path}${qs}`, {
@@ -665,6 +665,7 @@ async function stripeApi(env, path, params, { method = "POST", idempotencyKey } 
     headers: {
       Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
       ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      ...(version ? { "Stripe-Version": version } : {}),
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {})
     },
     ...(method === "POST" ? { body: form } : {})
@@ -721,6 +722,36 @@ async function confirmCheckout(env, id, userId) {
   if (fields.customer) await env.DB.prepare(`UPDATE plus_users SET stripe_customer_id = ? WHERE id = ?`).bind(fields.customer, userId).run();
   await applySubscription(env, userId, fields, cs.livemode ? "stripe" : "stripe_test", 0, true);
   return true;
+}
+
+// A full refund ends the membership: cancel at Stripe now, so it can't renew.
+// The Stripe account is shared with Ko-fi, so this acts only on subscriptions
+// Playroute made (metadata.user_id), and only when the refunded payment is the
+// one paying for the current year. Partial refunds change nothing.
+const INVOICE_API = "2025-03-31.basil"; // charge -> invoice link moved here; pinned so an account upgrade can't break it
+async function endRefundedMembership(env, charge, source) {
+  if (!charge.refunded) return { ignored: "partial refund" };
+  const pi = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+  if (!pi) return { ignored: "not a Plus payment" };
+  const get = (path, params) => stripeApi(env, path, params, { method: "GET", version: INVOICE_API });
+  const link = (await get("invoice_payments", { payment: { type: "payment_intent", payment_intent: pi }, limit: 1 })).data?.[0];
+  const invoiceId = typeof link?.invoice === "string" ? link.invoice : link?.invoice?.id;
+  if (!invoiceId) return { ignored: "not a Plus payment" };
+  const invoice = await get(`invoices/${encodeURIComponent(invoiceId)}`);
+  const s = invoice.parent?.subscription_details?.subscription;
+  const subId = typeof s === "string" ? s : s?.id;
+  if (!subId) return { ignored: "not a Plus payment" };
+  let sub = await get(`subscriptions/${encodeURIComponent(subId)}`);
+  const userId = Number(sub.metadata?.user_id) || null;
+  const known = userId && await env.DB.prepare(`SELECT id FROM plus_users WHERE id = ?`).bind(userId).first();
+  if (!known) return { ignored: "not a Plus payment" };
+  const latest = typeof sub.latest_invoice === "string" ? sub.latest_invoice : sub.latest_invoice?.id;
+  if (latest !== invoiceId) return { ignored: "refund of an earlier year" };
+  if (!["canceled", "incomplete_expired"].includes(sub.status)) {
+    sub = await stripeApi(env, `subscriptions/${encodeURIComponent(subId)}`, null, { method: "DELETE" });
+  }
+  await applySubscription(env, userId, { ...subscriptionFields(sub), status: "canceled" }, source, 0, true);
+  return { refunded: true };
 }
 
 // One Stripe customer per member. An id saved under the other mode's key (test
@@ -915,11 +946,12 @@ async function applyStripeEvent(env, evt) {
   const source = evt.livemode ? "stripe" : "stripe_test";
   const obj = evt.data?.object || {};
   const checkoutDone = evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded";
+  const keyMatches = /^(sk|rk)_/.test(env.STRIPE_SECRET_KEY || "") && testKey(env) === !evt.livemode;
+  if (evt.type === "charge.refunded" && keyMatches) return endRefundedMembership(env, obj, source);
   if (!checkoutDone && !evt.type.startsWith("customer.subscription.")) return { ignored: evt.type };
   // Not paid yet (a bank debit): access comes with async_payment_succeeded.
   if (checkoutDone && obj.payment_status === "unpaid") return { unpaid: true };
   const subId = checkoutDone ? (typeof obj.subscription === "string" ? obj.subscription : obj.subscription?.id) : obj.id;
-  const keyMatches = /^(sk|rk)_/.test(env.STRIPE_SECRET_KEY || "") && testKey(env) === !evt.livemode;
   let fields, fresh = false;
   if (subId && keyMatches) { fields = await readSubscription(env, subId); fresh = true; }
   else if (checkoutDone) fields = { status: "active", current_period_end: null, stripe_subscription_id: subId || null, customer: obj.customer };

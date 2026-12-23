@@ -455,7 +455,8 @@ keep reads proportional to traffic:
   Webhook: the event id is stored only AFTER it's applied, and a failure returns 500 so Stripe retries. It reads the subscription's current
   state from Stripe, so event order doesn't matter. The success page also confirms directly with Stripe (`/api/plus/me?checkout=cs_…`), so
   a late webhook can't leave a payer locked out. Checkout reuses an open session and refuses when a live subscription exists; cards and wallets only.
-  Previews use Stripe only with a test key. **Refunds:** in Stripe, cancel the subscription immediately with the refund; a refund alone keeps access.
+  Previews use Stripe only with a test key. **Refunds:** a full refund of the current year's payment (`charge.refunded`, must be enabled on the Stripe webhook) cancels the
+  subscription at Stripe and ends access (`endRefundedMembership`). Partial refunds, earlier years and Ko-fi payments (same Stripe account) are ignored.
   Sign-in codes: 5/hour per address, 20 per connection (`ip_hash`, daily-changing, purged after 2 days), 300 site-wide.
   Tests: `tests/plus-flow.test.js` runs the whole flow on real SQL (`tests/helpers/d1.js`) with a stand-in Stripe (`tests/helpers/stripe.js`).
   GA4: plus_gate_view, plus_sheet_open, plus_signup_start, plus_code_sent, plus_signed_in, plus_checkout_start,

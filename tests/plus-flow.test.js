@@ -296,13 +296,55 @@ test("a missed cancellation webhook still ends access after the paid period plus
   end(-4); assert.equal((await a.me(c)).plus, false);
 });
 
-test("refund with an immediate cancel locks right away and the person can rejoin", async (t) => {
+const refund = (a, charge, id) => a.hook("charge.refunded", charge, 200, id, true);
+
+test("a full refund ends the membership at Stripe and here, and the person can rejoin", async (t) => {
   const { a, c, s } = await liveMember(t);
-  assert.equal((await a.hook("charge.refunded", { id: "ch_1", customer: "cus_x", refunded: true }, 200, undefined, true)).ignored, "charge.refunded");
-  assert.equal((await a.me(c)).plus, true); // a refund alone keeps access (documented)
-  s.status = "canceled";
-  await a.hook("customer.subscription.deleted", s, 201, undefined, true);
+  assert.equal((await refund(a, a.stripe.bill("sub_a", 1))).refunded, true);
+  assert.equal(s.status, "canceled"); // so it can never renew
   assert.equal((await a.me(c)).plus, false);
+  await a.hook("customer.subscription.deleted", s, 201, undefined, true); // Stripe's follow-up is harmless
   await a.hook("customer.subscription.created", a.stripe.sub("sub_b", "active", "cus_x", 1), 300, undefined, true);
   assert.equal((await a.me(c)).plus, true);
+});
+
+test("refund and cancel done together in Stripe also works", async (t) => {
+  const { a, c, s } = await liveMember(t);
+  const ch = a.stripe.bill("sub_a", 1);
+  s.status = "canceled";
+  assert.equal((await refund(a, ch)).status, 200);
+  assert.equal((await a.me(c)).plus, false);
+});
+
+test("refunds that must not end a membership", async (t) => {
+  const { a, c, s } = await liveMember(t);
+  const lastYear = a.stripe.bill("sub_a", 1), thisYear = a.stripe.bill("sub_a", 2);
+  assert.match((await refund(a, { ...thisYear, refunded: false })).ignored, /partial/);
+  assert.match((await refund(a, lastYear)).ignored, /earlier year/);
+  assert.match((await refund(a, { id: "ch_tip", payment_intent: "pi_tip", customer: "cus_x", refunded: true })).ignored, /not a Plus/);
+  // A Ko-fi monthly supporter in the same Stripe account.
+  const kofi = a.stripe.sub("sub_kofi", "active", "cus_k", "");
+  assert.match((await refund(a, a.stripe.bill("sub_kofi", 9))).ignored, /not a Plus/);
+  assert.equal(kofi.status, "active");
+  assert.equal(s.status, "active");
+  assert.equal((await a.me(c)).plus, true);
+});
+
+test("refunding an accidental second subscription leaves the first one working", async (t) => {
+  const { a, c, s } = await liveMember(t);
+  const extra = a.stripe.sub("sub_b", "active", "cus_x", 1);
+  await refund(a, a.stripe.bill("sub_b", 5));
+  assert.equal(extra.status, "canceled");
+  assert.equal(s.status, "active");
+  assert.equal((await a.me(c)).plus, true);
+});
+
+test("a refund that arrives while Stripe is down is retried", async (t) => {
+  const { a, c } = await liveMember(t);
+  const ch = a.stripe.bill("sub_a", 1);
+  a.stripe.down = true;
+  assert.equal((await refund(a, ch, "evt_r")).status, 500);
+  a.stripe.down = false;
+  assert.equal((await refund(a, ch, "evt_r")).refunded, true);
+  assert.equal((await a.me(c)).plus, false);
 });

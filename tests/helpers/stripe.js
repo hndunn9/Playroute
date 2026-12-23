@@ -1,11 +1,18 @@
 // A stand-in for the parts of Stripe's API that src/plus.js calls.
 export function fakeStripe() {
-  const s = { customers: {}, subs: {}, sessions: {}, idem: {}, down: false, n: 0 };
+  const s = { customers: {}, subs: {}, invoices: {}, sessions: {}, idem: {}, down: false, n: 0 };
   const yearOut = () => Math.floor(Date.now() / 1000) + 365 * 86400;
   s.sub = (id, status, customer, user) => (s.subs[id] = {
     id, status, customer, metadata: { user_id: String(user) },
     items: { data: [{ current_period_end: yearOut(), price: { unit_amount: 2000 } }] }
   });
+  // A paid invoice for a subscription; the newest one is its latest_invoice.
+  s.bill = (subId, n) => {
+    const id = `in_${n}`;
+    s.invoices[`pi_${n}`] = { id, parent: { subscription_details: { subscription: subId } } };
+    s.subs[subId].latest_invoice = id;
+    return { id: `ch_${n}`, payment_intent: `pi_${n}`, customer: s.subs[subId].customer, refunded: true };
+  };
   s.pay = (csId) => {
     const c = s.sessions[csId];
     if (c.status !== "open") throw new Error("session not open");
@@ -33,7 +40,13 @@ export function fakeStripe() {
       out = { data: Object.values(s.subs).filter(forCustomer) };
     } else if (head === "subscriptions") {
       out = s.subs[id2];
+      if (out && o.method === "DELETE") out.status = "canceled";
       if (out && body?.has("cancel_at_period_end")) out.cancel_at_period_end = body.get("cancel_at_period_end") === "true";
+    } else if (path === "invoice_payments") {
+      const inv = s.invoices[url.searchParams.get("payment[payment_intent]")];
+      out = { data: inv ? [{ invoice: inv.id }] : [] };
+    } else if (head === "invoices") {
+      out = Object.values(s.invoices).find((x) => x.id === id2);
     } else if (path === "checkout/sessions" && body) {
       const id = `cs_test_${++s.n}`;
       out = s.sessions[id] = {
