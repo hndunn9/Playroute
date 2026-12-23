@@ -213,7 +213,8 @@ export function subscriptionFields(sub) {
     current_period_end: end ? new Date(end * 1000).toISOString() : null,
     stripe_subscription_id: sub.id,
     customer: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
-    cancel_at_period_end: sub.cancel_at_period_end ? 1 : 0,
+    // Stripe records a scheduled cancel as this flag or, in newer billing, as an end date.
+    cancel_at_period_end: sub.cancel_at_period_end || sub.cancel_at ? 1 : 0,
     renewal_amount_cents: sub.items?.data?.[0]?.price?.unit_amount ?? null
   };
 }

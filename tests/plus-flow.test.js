@@ -221,3 +221,88 @@ test("free means today and tomorrow, in Mountain time", async () => {
   const { free, locked } = P.splitFreeWindow(list, now, occurrenceWithinDays);
   assert.deepEqual([free.map((e) => e.id), locked.map((e) => e.id)], [[0, 1], [2, 3]]);
 });
+
+// ---- Cancelling and refunds, on live-style memberships ----
+const DAY = 864e5;
+async function liveMember(t, daysLeft = 300) {
+  const a = setup(t, { STRIPE_SECRET_KEY: "sk_live_x" }), c = await a.signIn();
+  const s = a.stripe.sub("sub_a", "active", "cus_x", 1);
+  s.items.data[0].current_period_end = Math.floor((Date.now() + daysLeft * DAY) / 1000);
+  assert.equal((await a.hook("customer.subscription.created", s, 100, undefined, true)).status, 200);
+  assert.equal((await a.me(c)).plus, true);
+  return { a, c, s };
+}
+async function noticeLink(a) {
+  const sent = [];
+  await P.runPlusRenewalNotices(a.env, async (_e, to, html, text) => { sent.push(text + html); });
+  const m = /\/plus\/cancel\?t=([A-Za-z0-9_-]+)/.exec(sent[0] || "");
+  return { sent, url: m && new URL(SITE + m[0]) };
+}
+const press = (a, url, method) => P.handlePlusCancelLink(new Request(url, { method }), a.env, url);
+
+test("cancel in Stripe's billing page: keeps Plus to the end date, then stops", async (t) => {
+  for (const how of ["cancel_at_period_end", "cancel_at"]) await t.test(how, async (t2) => {
+    const { a, c, s } = await liveMember(t2);
+    // Stripe marks a scheduled cancel in either of these two ways.
+    s[how] = how === "cancel_at" ? s.items.data[0].current_period_end : true;
+    await a.hook("customer.subscription.updated", s, 200, undefined, true);
+    let me = await a.me(c);
+    assert.deepEqual([me.plus, me.auto_renew], [true, false]);
+    assert.equal((await noticeLink(a)).sent.length, 0);
+    s.status = "canceled";
+    await a.hook("customer.subscription.deleted", s, 300, undefined, true);
+    me = await a.me(c);
+    assert.equal(me.plus, false);
+  });
+});
+
+test("changing your mind in Stripe's billing page turns renewal back on", async (t) => {
+  const { a, c, s } = await liveMember(t);
+  s.cancel_at_period_end = true;
+  await a.hook("customer.subscription.updated", s, 200, undefined, true);
+  s.cancel_at_period_end = false;
+  await a.hook("customer.subscription.updated", s, 201, undefined, true);
+  assert.equal((await a.me(c)).auto_renew, true);
+});
+
+test("cancel from the renewal email: opening the link does nothing, pressing the button stops renewal at Stripe", async (t) => {
+  const { a, c, s } = await liveMember(t, 36);
+  const { sent, url } = await noticeLink(a);
+  assert.equal(sent.length, 1);
+  assert.ok(url);
+  assert.equal((await press(a, url, "GET")).status, 200);
+  assert.ok(!s.cancel_at_period_end);
+  const done = await press(a, url, "POST");
+  assert.match(await done.text(), /won't be charged again/);
+  assert.equal(s.cancel_at_period_end, true);
+  const me = await a.me(c);
+  assert.deepEqual([me.plus, me.auto_renew], [true, false]);
+  assert.match(await (await press(a, url, "POST")).text(), /already off/);
+  assert.equal((await press(a, new URL(SITE + "/plus/cancel?t=wrong"), "POST")).status, 400);
+});
+
+test("email cancel while Stripe is down says it failed and changes nothing", async (t) => {
+  const { a, c } = await liveMember(t, 36);
+  const { url } = await noticeLink(a);
+  a.stripe.down = true;
+  assert.equal((await press(a, url, "POST")).status, 502);
+  assert.equal((await a.me(c)).auto_renew, true);
+});
+
+test("a missed cancellation webhook still ends access after the paid period plus 3 days", async (t) => {
+  const { a, c } = await liveMember(t, 300);
+  const end = (d) => a.env.DB.raw.prepare("UPDATE plus_entitlements SET current_period_end = ?").run(new Date(Date.now() + d * DAY).toISOString());
+  end(-2); assert.equal((await a.me(c)).plus, true);
+  end(-4); assert.equal((await a.me(c)).plus, false);
+});
+
+test("refund with an immediate cancel locks right away and the person can rejoin", async (t) => {
+  const { a, c, s } = await liveMember(t);
+  assert.equal((await a.hook("charge.refunded", { id: "ch_1", customer: "cus_x", refunded: true }, 200, undefined, true)).ignored, "charge.refunded");
+  assert.equal((await a.me(c)).plus, true); // a refund alone keeps access (documented)
+  s.status = "canceled";
+  await a.hook("customer.subscription.deleted", s, 201, undefined, true);
+  assert.equal((await a.me(c)).plus, false);
+  await a.hook("customer.subscription.created", a.stripe.sub("sub_b", "active", "cus_x", 1), 300, undefined, true);
+  assert.equal((await a.me(c)).plus, true);
+});

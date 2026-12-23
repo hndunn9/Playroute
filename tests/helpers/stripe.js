@@ -47,7 +47,7 @@ export function fakeStripe() {
     } else if (head === "checkout") {
       out = s.sessions[id3];
     } else if (path === "billing_portal/sessions") {
-      out = { url: "https://billing.stripe.com/x" };
+      out = { url: s.portalUrl ? `${s.portalUrl}?r=${encodeURIComponent(body.get("return_url"))}` : "https://billing.stripe.com/x" };
     } else {
       throw new Error("unexpected Stripe call " + path);
     }
