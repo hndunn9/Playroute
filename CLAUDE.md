@@ -88,11 +88,7 @@ keep reads proportional to traffic:
 - **The paid `EventDiscoveryWorkflow` LLM step is switched off** (2026-12-16, API credits ran out). Code is kept;
   `DISCOVERY_WORKFLOW_ENABLED=1` (Worker var) turns it back on. `/api/run-discovery` returns 410 while it's off.
   It never had a cron; it only ran from the old admin button.
-- **One weekly Claude run** (Friday evening MT, scheduled task "Playroute weekly run", since 2026-12-22) does everything that needs an
-  LLM: Little Grove, Raising Parents, Louisville Community Yoga, Warrior Playground, discovery, Sunday's newsletter draft (status
-  `draft` only; the owner approves), and a check for failing sources. It replaced four separate tasks. The full guide is in the task's
-  own prompt. Studio rows use dedup prefix `duet:<source_key>:` and `job_runs` names `<source>_weekly`.
-- Discovery is part of that run. It writes straight to D1, **only into `pending_events`**:
+- Discovery now runs **weekly in Claude Duet** (Friday evening MT). It writes straight to D1, **only into `pending_events`**:
   `source_id` = the `llm_discovery_weekly` row (id 86), `dedup_key` prefix `llm_discovery_weekly:`, plus one
   `job_runs` row per run (`job_name` `llm_discovery_weekly`, details JSON: `started_at`, `cities`, `found`,
   `queued`, `duplicate`, `skipped`, `queued_ids`; found must equal the other three). It also stamps `last_run_at`
