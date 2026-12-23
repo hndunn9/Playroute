@@ -88,7 +88,8 @@ keep reads proportional to traffic:
 - **The paid `EventDiscoveryWorkflow` LLM step is switched off** (2026-12-16, API credits ran out). Code is kept;
   `DISCOVERY_WORKFLOW_ENABLED=1` (Worker var) turns it back on. `/api/run-discovery` returns 410 while it's off.
   It never had a cron; it only ran from the old admin button.
-- Discovery now runs **weekly in Claude Duet** (Friday evening MT). It writes straight to D1, **only into `pending_events`**:
+- Discovery now runs **weekly in Claude Duet**, as one part of the "Playroute weekly run" scheduled task (Fridays 5:21 PM MT, since
+  2026-12-25; it also covers Louisville Yoga, Little Grove, Raising Parents and Warrior Playground, which used to be separate tasks or scrapers). It writes straight to D1, **only into `pending_events`**:
   `source_id` = the `llm_discovery_weekly` row (id 86), `dedup_key` prefix `llm_discovery_weekly:`, plus one
   `job_runs` row per run (`job_name` `llm_discovery_weekly`, details JSON: `started_at`, `cities`, `found`,
   `queued`, `duplicate`, `skipped`, `queued_ids`; found must equal the other three). It also stamps `last_run_at`
@@ -430,14 +431,20 @@ keep reads proportional to traffic:
   GA4 Pick events carry `card_variant` (compare feed engagement by `experiment_impression` there). The partner page
   shows both formats. Its terms name **Playroute LLC** and say clicks and conversions aren't
   guaranteed. Don't add copy there that promises a fixed spot or format.
-- **Playroute Plus** (Dec 2026, `src/plus.js`, **feature-flagged off**): free = next 7 days (`PLUS_FREE_DAYS`), Plus
+- **Playroute Plus** (Dec 2026, `src/plus.js`, **feature-flagged off**): free = today and tomorrow (`PLUS_FREE_DAYS` = 1 day past today, in src/plus.js and public/index.html; owner, 2026-12-22, was 7 days), Plus
   ($20/year) = the rest of the 90-day list. Launch = flip `PLUS_PUBLIC` (src/plus.js) and `FEATURE_PLUS_ENABLED`
-  (public/index.html) in one PR. Previews: `?ff_plus=free` (non-member view), `?ff_plus=plus` (member view, no sign-in),
+  (public/index.html) in one PR, **which still locks nothing**: the `PLUS_ROLLOUT` Worker variable (Cloudflare dashboard, no deploy) decides who
+  gets the limit (`plusRollout`). Unset/`off` = nobody and checkout closed (stop switch; members keep Plus); `1`–`100` = that % of
+  NEW visitors (localStorage `pr_plusPilot`; anyone who used Playroute before is never limited); `all` = everyone. It stays off unless a
+  live Stripe key, price and webhook secret are all set. In a pilot `/api/events` stays whole and the app trims it (`plusTrimToFree`);
+  only `all` trims on the server. If `/api/plus/me` fails in a pilot, nobody is limited. In the app, `plusAvailable()` = Plus exists,
+  `plusGateOn()` = this visitor is limited. Previews: `?ff_plus=free` (non-member view), `?ff_plus=plus` (member view, no sign-in),
   `?ff_plus=1` (real flow: emailed 6-digit code or one-tap link, test checkout at `/plus/mock-checkout` with no charge,
   test billing at `/plus/mock-billing`). Previews are ignored once `PLUS_PUBLIC` is on.
   Gate: `/api/events` stays one public edge-cached list; gated, it returns only the free window plus `X-Plus-Locked`
-  (count) and `X-Plus-Locked-From` headers, and keeps `?event=<id>` (shared links always open). Members get the rest
+  (count) and `X-Plus-Locked-Areas` (count, first date and titles per area) headers, and keeps `?event=<id>` (shared links always open). Members get the rest
   from `/api/plus/events` (private, not cached). Never make `/api/events` vary by cookie: the edge cache would leak it.
+  The day pages (`/this-weekend`, `/tomorrow`) and the Sunday email are not limited by Plus.
   Sign-in: HttpOnly `pr_sess` cookie, 400 days, renewed at most monthly (one write); D1 stores only sha256 hashes.
   Visitors without the cookie cost no extra reads. Codes: 15 min, 5 tries, 5 per email per hour. The magic link GET
   shows a button and signs in on POST (email scanners pre-open links).
@@ -445,7 +452,13 @@ keep reads proportional to traffic:
   in a preview or for `PLUS_TEST_EMAILS`, so pre-launch test purchases never become free memberships.
   Real Stripe (when the LLC/EIN exist): secrets `STRIPE_SECRET_KEY` (sk_test_ first), `STRIPE_PRICE_ID`,
   `STRIPE_WEBHOOK_SECRET`; webhook URL `/api/stripe-webhook` (checkout.session.completed, customer.subscription.*).
-  Webhook is idempotent (`plus_stripe_events`) and ignores events older than the last one applied.
+  Webhook: the event id is stored only AFTER it's applied, and a failure returns 500 so Stripe retries. It reads the subscription's current
+  state from Stripe, so event order doesn't matter. The success page also confirms directly with Stripe (`/api/plus/me?checkout=cs_…`), so
+  a late webhook can't leave a payer locked out. Checkout reuses an open session and refuses when a live subscription exists; cards and wallets only.
+  Previews use Stripe only with a test key. **Refunds:** a full refund of the current year's payment (`charge.refunded`, must be enabled on the Stripe webhook) cancels the
+  subscription at Stripe and ends access (`endRefundedMembership`). Partial refunds, earlier years and Ko-fi payments (same Stripe account) are ignored.
+  Sign-in codes: 5/hour per address, 20 per connection (`ip_hash`, daily-changing, purged after 2 days), 300 site-wide.
+  Tests: `tests/plus-flow.test.js` runs the whole flow on real SQL (`tests/helpers/d1.js`) with a stand-in Stripe (`tests/helpers/stripe.js`).
   GA4: plus_gate_view, plus_sheet_open, plus_signup_start, plus_code_sent, plus_signed_in, plus_checkout_start,
   plus_purchase, plus_manage (each carries `plus_preview`). Tables: `migrations/2026-12-13-playroute-plus.sql`.
   **Renewal notices** (Colorado C.R.S. 6-1-732: yearly auto-renewals need a notice 25–40 days before each renewal with

@@ -1,5 +1,6 @@
 import { adminAuthorized } from "./admin-auth.js";
-// Playroute Plus: free = the next 7 days, Plus ($20/year) = everything ahead.
+import { DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
+// Playroute Plus: free = today and tomorrow, Plus ($20/year) = everything ahead.
 //
 // Feature-flagged. While PLUS_PUBLIC is false nothing changes for visitors;
 // three preview modes turn the gate on for one page load:
@@ -12,6 +13,9 @@ import { adminAuthorized } from "./admin-auth.js";
 // preview or for emails listed in the PLUS_TEST_EMAILS secret, so a test
 // purchase made before launch can't become a free membership after it.
 // Launch = flip PLUS_PUBLIC here and FEATURE_PLUS_ENABLED in public/index.html.
+// That alone locks nothing: the PLUS_ROLLOUT Worker variable decides who gets
+// the free-window limit (see plusRollout), so it can be raised or stopped from the
+// Cloudflare dashboard without a deploy.
 //
 // Secrets (only for real Stripe): STRIPE_SECRET_KEY (sk_test_... to test),
 // STRIPE_WEBHOOK_SECRET (whsec_...), STRIPE_PRICE_ID (the $20/year price).
@@ -19,7 +23,7 @@ import { adminAuthorized } from "./admin-auth.js";
 // Email codes go out through the existing Resend setup (RESEND_API_KEY, DIGEST_FROM).
 
 export const PLUS_PUBLIC = false;
-export const PLUS_FREE_DAYS = 7;
+export const PLUS_FREE_DAYS = 1; // days past today that stay free: 1 = today and tomorrow (owner, 2026-12-22)
 export const PLUS_PRICE_LABEL = "$20/year";
 // Shown before purchase (Colorado requires the renewal terms up front).
 export const RENEWAL_TERMS = "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.";
@@ -28,7 +32,9 @@ export const SESSION_DAYS = 400; // Chrome caps cookie lifetime at 400 days
 export const SESSION_RENEW_DAYS = 30; // re-extend at most once a month (one write)
 export const CODE_TTL_MIN = 15;
 export const CODE_MAX_ATTEMPTS = 5;
-export const CODES_PER_HOUR = 5;
+export const CODES_PER_HOUR = 5;          // per address
+export const CODES_PER_HOUR_IP = 20;      // per connection (phones share addresses, so not too low)
+export const CODES_PER_HOUR_TOTAL = 300;  // whole site: caps the email bill if someone scripts it
 
 const DAY_MS = 864e5;
 
@@ -47,6 +53,29 @@ export function plusMode(url, publicFlag = PLUS_PUBLIC) {
 }
 export const isPreview = (mode) => mode.startsWith("preview-");
 export const gateOn = (mode) => mode !== "off";
+
+// Is real Stripe fully set up? Needs a live key, the price and the webhook secret.
+export function stripeReady(env) {
+  return /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY || "") && !!env.STRIPE_PRICE_ID && !!env.STRIPE_WEBHOOK_SECRET;
+}
+// Who gets the free-window limit once PLUS_PUBLIC is on. PLUS_ROLLOUT (Worker var):
+//   unset / "off"  nobody, and new checkouts are closed (the stop switch; members keep Plus)
+//   "1".."100"     that share of NEW visitors; everyone who had already used Playroute keeps it all
+//   "all"          everyone
+// Stripe not ready = off, so events are never locked with no way to pay.
+export function plusRollout(env, mode) {
+  if (isPreview(mode)) return { stage: "all", pct: 100 };
+  const v = String(env.PLUS_ROLLOUT ?? "").trim().toLowerCase();
+  if (mode !== "live" || !stripeReady(env)) return { stage: "off", pct: 0 };
+  if (v === "all") return { stage: "all", pct: 100 };
+  const n = /^\d{1,3}%?$/.test(v) ? parseInt(v, 10) : 0;
+  return n > 0 ? { stage: "pilot", pct: Math.min(n, 100) } : { stage: "off", pct: 0 };
+}
+// Only "all" trims /api/events itself. In a pilot the public list stays whole
+// (it's one shared cached copy) and the app trims it for sampled new visitors.
+export function serverGates(env, mode) {
+  return gateOn(mode) && plusRollout(env, mode).stage === "all";
+}
 
 // Query string to carry the preview through redirects ("" when live).
 export function returnQS(mode) {
@@ -81,6 +110,14 @@ export function plusLockedSample(locked, n = 3) {
     if (out.length >= n) break;
   }
   return out;
+}
+
+// What's locked, per area, so a Boulder family isn't shown Denver's count.
+export function plusLockedByArea(locked) {
+  const one = (rows) => ({ n: rows.length, from: rows[0]?.occurrence || "", sample: plusLockedSample(rows) });
+  const denver = locked.filter((e) => DENVER_METRO_BETA_CITIES.has(e.city));
+  const boulder = locked.filter((e) => !DENVER_METRO_BETA_CITIES.has(e.city));
+  return { boulder: one(boulder), denver: one(denver), all: one(locked) };
 }
 
 export function testEmails(env) {
@@ -176,7 +213,8 @@ export function subscriptionFields(sub) {
     current_period_end: end ? new Date(end * 1000).toISOString() : null,
     stripe_subscription_id: sub.id,
     customer: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
-    cancel_at_period_end: sub.cancel_at_period_end ? 1 : 0,
+    // Stripe records a scheduled cancel as this flag or, in newer billing, as an end date.
+    cancel_at_period_end: sub.cancel_at_period_end || sub.cancel_at ? 1 : 0,
     renewal_amount_cents: sub.items?.data?.[0]?.price?.unit_amount ?? null
   };
 }
@@ -473,10 +511,14 @@ async function upsertUser(env, email) {
   return env.DB.prepare(`SELECT id, email, stripe_customer_id FROM plus_users WHERE email = ?`).bind(email).first();
 }
 
+// A preview must never charge a real card, even with the live key in place.
+function testKey(env) { return /^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY || ""); }
+
 function mePayload(mode, sess, env) {
   const tester = isTester(env, sess?.email);
   const plus = entitlementActive(sess, { mode, tester });
-  const checkout = isPreview(mode) || tester ? (env.STRIPE_SECRET_KEY ? "mock_or_stripe" : "mock") : env.STRIPE_SECRET_KEY ? "stripe" : "unavailable";
+  const rollout = plusRollout(env, mode);
+  const checkout = isPreview(mode) || tester ? (testKey(env) ? "mock_or_stripe" : "mock") : rollout.stage !== "off" ? "stripe" : "unavailable";
   return {
     mode, gate: gateOn(mode), price: PLUS_PRICE_LABEL, free_days: PLUS_FREE_DAYS,
     signed_in: !!sess || mode === "preview-plus",
@@ -487,7 +529,8 @@ function mePayload(mode, sess, env) {
     auto_renew: mode === "preview-plus" ? true : !sess?.cancel_at_period_end,
     terms: RENEWAL_TERMS,
     source: sess?.source || null,
-    checkout
+    checkout,
+    rollout
   };
 }
 
@@ -495,8 +538,20 @@ function mePayload(mode, sess, env) {
 export async function handlePlusMe(request, env, url) {
   const mode = plusMode(url);
   if (!gateOn(mode)) return pj({ mode, gate: false });
-  const sess = mode === "preview-plus" ? null : await getPlusSession(request, env);
-  return pj(mePayload(mode, sess, env), 200, sess?.setCookie ? { "Set-Cookie": sess.setCookie } : {});
+  let sess = mode === "preview-plus" ? null : await getPlusSession(request, env);
+  // Back from Stripe: ask Stripe directly instead of waiting for the webhook.
+  const cs = url.searchParams.get("checkout");
+  let confirm;
+  if (cs && /^cs_[A-Za-z0-9_]+$/.test(cs)) {
+    confirm = !sess ? "signed_out" : "pending";
+    if (sess && entitlementActive(sess, { mode, tester: isTester(env, sess.email) })) confirm = "ok";
+    else if (sess && env.STRIPE_SECRET_KEY) {
+      try {
+        if (await confirmCheckout(env, cs, sess.user_id)) { confirm = "ok"; sess = await getPlusSession(request, env); }
+      } catch (err) { console.error("[plus] checkout confirm failed", err); }
+    }
+  }
+  return pj({ ...mePayload(mode, sess, env), ...(confirm ? { confirm } : {}) }, 200, sess?.setCookie ? { "Set-Cookie": sess.setCookie } : {});
 }
 
 // Email code + sign-in link. Rate-limited per address (indexed on email).
@@ -510,12 +565,23 @@ export async function handlePlusLogin(request, env, url, sendEmail) {
     `SELECT COUNT(*) AS n FROM plus_login_codes WHERE email = ? AND created_at > datetime('now','-1 hour')`
   ).bind(email).first();
   if ((recent?.n || 0) >= CODES_PER_HOUR) return pj({ error: "Too many codes requested. Try again in an hour." }, 429);
+  // Per connection and site-wide, or one script could email codes to strangers.
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const ipHash = ip ? await sha256Hex(`${new Date().toISOString().slice(0, 10)}:${ip}`) : null;
+  const load = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM plus_login_codes WHERE ip_hash = ? AND created_at > datetime('now','-1 hour')) AS ip,
+            (SELECT COUNT(*) FROM plus_login_codes WHERE created_at > datetime('now','-1 hour')) AS total`
+  ).bind(ipHash).first();
+  if ((load?.ip || 0) >= CODES_PER_HOUR_IP || (load?.total || 0) >= CODES_PER_HOUR_TOTAL) {
+    return pj({ error: "Too many codes requested. Try again in an hour." }, 429);
+  }
+  await env.DB.prepare(`DELETE FROM plus_login_codes WHERE created_at < datetime('now','-2 days')`).run();
   const code = randomCode();
   const magic = randomToken(24);
   await env.DB.prepare(
-    `INSERT INTO plus_login_codes (email, code_hash, magic_hash, created_at, expires_at, attempts)
-     VALUES (?, ?, ?, datetime('now'), datetime('now', ?), 0)`
-  ).bind(email, await sha256Hex(email + ":" + code), await sha256Hex(magic), `+${CODE_TTL_MIN} minutes`).run();
+    `INSERT INTO plus_login_codes (email, code_hash, magic_hash, created_at, expires_at, attempts, ip_hash)
+     VALUES (?, ?, ?, datetime('now'), datetime('now', ?), 0, ?)`
+  ).bind(email, await sha256Hex(email + ":" + code), await sha256Hex(magic), `+${CODE_TTL_MIN} minutes`, ipHash).run();
   const link = `${url.origin}/plus/magic?${returnQS(mode)}t=${encodeURIComponent(magic)}`;
   const text = `Your Playroute sign-in code is ${code}\n\nOr open this link on the device you want to use:\n${link}\n\nThe code expires in ${CODE_TTL_MIN} minutes. If you didn't ask for it, ignore this email.`;
   const html = `<div style="font-family:system-ui,sans-serif;max-width:420px;margin:0 auto;padding:16px;color:#1E2622">
@@ -523,7 +589,11 @@ export async function handlePlusLogin(request, env, url, sendEmail) {
 <p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:8px 0 16px">${code}</p>
 <p style="font-size:15px">Or <a href="${htmlEsc(link)}" style="color:#46707E;font-weight:600">sign in with one tap</a> on the device you want to use.</p>
 <p style="font-size:13px;color:#5B6560">The code expires in ${CODE_TTL_MIN} minutes. If you didn't ask for it, you can ignore this email.</p></div>`;
-  await sendEmail(env, email, html, text, `${code} is your Playroute sign-in code`);
+  try { await sendEmail(env, email, html, text, `${code} is your Playroute sign-in code`); }
+  catch (err) {
+    console.error("[plus] sign-in email failed", err);
+    return pj({ error: "We couldn't send that email. Check the address and try again." }, 502);
+  }
   return pj({ ok: true, email });
 }
 
@@ -587,15 +657,116 @@ function mockAllowed(mode, env, sess) {
   return isPreview(mode) || isTester(env, sess?.email);
 }
 
-async function stripeApi(env, path, params) {
-  const res = await fetch(`https://api.stripe.com/v1/${path}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded" },
-    body: stripeForm(params)
+async function stripeApi(env, path, params, { method = "POST", idempotencyKey, version } = {}) {
+  const form = stripeForm(params || {});
+  const qs = method === "GET" && [...form].length ? `?${form}` : "";
+  const res = await fetch(`https://api.stripe.com/v1/${path}${qs}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      ...(version ? { "Stripe-Version": version } : {}),
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {})
+    },
+    ...(method === "POST" ? { body: form } : {})
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Stripe ${path}: ${data?.error?.message || res.status}`);
+  if (!res.ok) {
+    const err = new Error(`Stripe ${path.split("/")[0]}: ${data?.error?.message || res.status}`);
+    err.code = data?.error?.code || null;
+    throw err;
+  }
   return data;
+}
+
+const LIVE_STATUSES = ["active", "trialing", "past_due"];
+
+// Write what Stripe says about one subscription. `fresh` = just read from
+// Stripe, so it always wins; a webhook's own copy only applies in order.
+async function applySubscription(env, userId, fields, source, created, fresh) {
+  const cur = await env.DB.prepare(`SELECT status, source, stripe_subscription_id, current_period_end FROM plus_entitlements WHERE user_id = ?`).bind(userId).first();
+  const inUse = entitlementActive(cur, { mode: "live", tester: true }); // status and dates: a stale row can't block a new purchase
+  // A second subscription must not switch off, or replace, the one in use.
+  if (cur?.source === source && cur.stripe_subscription_id && fields.stripe_subscription_id
+      && cur.stripe_subscription_id !== fields.stripe_subscription_id && inUse) {
+    if (LIVE_STATUSES.includes(fields.status)) console.error(`[plus] user ${userId} has two live subscriptions: ${cur.stripe_subscription_id} and ${fields.stripe_subscription_id}`);
+    return;
+  }
+  // A test-mode purchase never replaces a real membership.
+  if (cur?.source === "stripe" && source !== "stripe" && inUse) return;
+  await env.DB.prepare(
+    `INSERT INTO plus_entitlements (user_id, status, source, current_period_end, stripe_subscription_id, stripe_event_created, cancel_at_period_end, renewal_amount_cents, updated_at)
+     VALUES (?1, ?2, ?3, COALESCE(?4, datetime('now','+366 days')), ?5, ?6, COALESCE(?7, 0), ?8, datetime('now'))
+     ON CONFLICT(user_id) DO UPDATE SET status = excluded.status, source = excluded.source,
+       current_period_end = COALESCE(?4, plus_entitlements.current_period_end),
+       stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, plus_entitlements.stripe_subscription_id),
+       cancel_at_period_end = COALESCE(?7, plus_entitlements.cancel_at_period_end),
+       renewal_amount_cents = COALESCE(excluded.renewal_amount_cents, plus_entitlements.renewal_amount_cents),
+       stripe_event_created = MAX(COALESCE(plus_entitlements.stripe_event_created, 0), excluded.stripe_event_created), updated_at = excluded.updated_at
+     WHERE ?9 = 1 OR COALESCE(plus_entitlements.stripe_event_created, 0) <= excluded.stripe_event_created`
+  ).bind(userId, fields.status, source, fields.current_period_end ?? null, fields.stripe_subscription_id ?? null, created || 0,
+    fields.cancel_at_period_end ?? null, fields.renewal_amount_cents ?? null, fresh ? 1 : 0).run();
+}
+
+async function readSubscription(env, id) {
+  return subscriptionFields(await stripeApi(env, `subscriptions/${encodeURIComponent(id)}`, null, { method: "GET" }));
+}
+
+// The success page's own check: did this person's checkout go through?
+async function confirmCheckout(env, id, userId) {
+  const cs = await stripeApi(env, `checkout/sessions/${encodeURIComponent(id)}`, null, { method: "GET" });
+  if (String(cs.client_reference_id) !== String(userId)) return false;
+  if (cs.status !== "complete" || cs.payment_status === "unpaid" || !cs.subscription) return false;
+  const fields = await readSubscription(env, typeof cs.subscription === "string" ? cs.subscription : cs.subscription.id);
+  if (!LIVE_STATUSES.includes(fields.status)) return false;
+  if (fields.customer) await env.DB.prepare(`UPDATE plus_users SET stripe_customer_id = ? WHERE id = ?`).bind(fields.customer, userId).run();
+  await applySubscription(env, userId, fields, cs.livemode ? "stripe" : "stripe_test", 0, true);
+  return true;
+}
+
+// A full refund ends the membership: cancel at Stripe now, so it can't renew.
+// The Stripe account is shared with Ko-fi, so this acts only on subscriptions
+// Playroute made (metadata.user_id), and only when the refunded payment is the
+// one paying for the current year. Partial refunds change nothing.
+const INVOICE_API = "2025-03-31.basil"; // charge -> invoice link moved here; pinned so an account upgrade can't break it
+async function endRefundedMembership(env, charge, source) {
+  if (!charge.refunded) return { ignored: "partial refund" };
+  const pi = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+  if (!pi) return { ignored: "not a Plus payment" };
+  const get = (path, params) => stripeApi(env, path, params, { method: "GET", version: INVOICE_API });
+  const link = (await get("invoice_payments", { payment: { type: "payment_intent", payment_intent: pi }, limit: 1 })).data?.[0];
+  const invoiceId = typeof link?.invoice === "string" ? link.invoice : link?.invoice?.id;
+  if (!invoiceId) return { ignored: "not a Plus payment" };
+  const invoice = await get(`invoices/${encodeURIComponent(invoiceId)}`);
+  const s = invoice.parent?.subscription_details?.subscription;
+  const subId = typeof s === "string" ? s : s?.id;
+  if (!subId) return { ignored: "not a Plus payment" };
+  let sub = await get(`subscriptions/${encodeURIComponent(subId)}`);
+  const userId = Number(sub.metadata?.user_id) || null;
+  const known = userId && await env.DB.prepare(`SELECT id FROM plus_users WHERE id = ?`).bind(userId).first();
+  if (!known) return { ignored: "not a Plus payment" };
+  const latest = typeof sub.latest_invoice === "string" ? sub.latest_invoice : sub.latest_invoice?.id;
+  if (latest !== invoiceId) return { ignored: "refund of an earlier year" };
+  if (!["canceled", "incomplete_expired"].includes(sub.status)) {
+    sub = await stripeApi(env, `subscriptions/${encodeURIComponent(subId)}`, null, { method: "DELETE" });
+  }
+  await applySubscription(env, userId, { ...subscriptionFields(sub), status: "canceled" }, source, 0, true);
+  return { refunded: true };
+}
+
+// One Stripe customer per member. An id saved under the other mode's key (test
+// vs live) doesn't exist for this one, so it's replaced.
+async function ensureCustomer(env, sess) {
+  if (sess.stripe_customer_id) {
+    try {
+      const c = await stripeApi(env, `customers/${encodeURIComponent(sess.stripe_customer_id)}`, null, { method: "GET" });
+      if (!c.deleted) return c.id;
+    } catch (err) { if (err.code !== "resource_missing") throw err; }
+  }
+  const c = await stripeApi(env, "customers", { email: sess.email, metadata: { user_id: String(sess.user_id) } },
+    { idempotencyKey: `plus-customer-${sess.user_id}-${sess.stripe_customer_id || "new"}` });
+  await env.DB.prepare(`UPDATE plus_users SET stripe_customer_id = ? WHERE id = ?`).bind(c.id, sess.user_id).run();
+  return c.id;
 }
 
 export async function handlePlusCheckout(request, env, url) {
@@ -605,22 +776,46 @@ export async function handlePlusCheckout(request, env, url) {
   if (!sess) return pj({ error: "Sign in first." }, 401);
   if (entitlementActive(sess, { mode, tester: isTester(env, sess.email) })) return pj({ url: `/?${returnQS(mode)}plus=already` });
   const body = await request.json().catch(() => ({}));
-  const useMock = mockAllowed(mode, env, sess) && (body.kind !== "stripe" || !env.STRIPE_SECRET_KEY);
+  const useMock = mockAllowed(mode, env, sess) && (body.kind !== "stripe" || !testKey(env));
   if (useMock) return pj({ url: `/plus/mock-checkout?${returnQS(mode)}`, kind: "mock" });
+  if (!isPreview(mode) && plusRollout(env, mode).stage === "off") return pj({ error: "Plus sign-ups are paused right now. You haven't been charged." }, 503);
   if (!env.STRIPE_SECRET_KEY || !env.STRIPE_PRICE_ID) return pj({ error: "Checkout isn't set up yet." }, 503);
+  try { return pj(await openCheckout(env, url, mode, sess)); }
+  catch (err) {
+    console.error("[plus] checkout failed", err);
+    return pj({ error: "Checkout didn't open. You haven't been charged. Try again in a minute." }, 502);
+  }
+}
+
+async function openCheckout(env, url, mode, sess) {
   const qs = returnQS(mode);
+  const kind = testKey(env) ? "stripe_test" : "stripe";
+  const customer = await ensureCustomer(env, sess);
+  // Already paying (another device, or the webhook is still on its way)?
+  const subs = await stripeApi(env, "subscriptions", { customer, status: "all", limit: 10 }, { method: "GET" });
+  const live = (subs.data || []).find((s) => LIVE_STATUSES.includes(s.status));
+  if (live) {
+    await applySubscription(env, sess.user_id, subscriptionFields(live), kind, 0, true);
+    return { url: `/?${qs}plus=already` };
+  }
+  // A checkout already open in another tab: reuse it, so only one can be paid.
+  const success = `${url.origin}/?${qs}plus=welcome&checkout={CHECKOUT_SESSION_ID}`;
+  const open = await stripeApi(env, "checkout/sessions", { customer, status: "open", limit: 5 }, { method: "GET" });
+  const reuse = (open.data || []).find((c) => c.url && c.success_url === success);
+  if (reuse) return { url: reuse.url, kind };
   const session = await stripeApi(env, "checkout/sessions", {
     mode: "subscription",
+    payment_method_types: ["card"], // cards and Apple/Google Pay: paid on the spot, no days-long bank debits
     line_items: [{ price: env.STRIPE_PRICE_ID, quantity: 1 }],
-    success_url: `${url.origin}/?${qs}plus=welcome`,
+    success_url: success,
     cancel_url: `${url.origin}/?${qs}plus=canceled`,
     client_reference_id: String(sess.user_id),
-    ...(sess.stripe_customer_id ? { customer: sess.stripe_customer_id } : { customer_email: sess.email }),
+    customer,
     allow_promotion_codes: "true",
     metadata: { user_id: String(sess.user_id) },
     subscription_data: { metadata: { user_id: String(sess.user_id) } }
-  });
-  return pj({ url: session.url, kind: env.STRIPE_SECRET_KEY.startsWith("sk_test_") ? "stripe_test" : "stripe" });
+  }, { idempotencyKey: `plus-checkout-${customer}-${mode}-${(subs.data || []).length}-${Math.floor(Date.now() / 6e4)}` });
+  return { url: session.url, kind };
 }
 
 // Plus includes the Sunday email (said at checkout and in /privacy). A new
@@ -653,7 +848,8 @@ async function grantMock(env, userId, status) {
 export async function handleMockCheckout(request, env, url) {
   const mode = plusMode(url);
   const sess = gateOn(mode) ? await getPlusSession(request, env) : null;
-  if (!sess || !mockAllowed(mode, env, sess)) return page("Not available", `<h1>Not available</h1><p>Sign in from a Plus preview first.</p>`, 404);
+  // The test pages never touch a real membership.
+  if (!sess || sess.source === "stripe" || !mockAllowed(mode, env, sess)) return page("Not available", `<h1>Not available</h1><p>Sign in from a Plus preview first.</p>`, 404);
   const qs = returnQS(mode);
   let note = "";
   if (request.method === "POST") {
@@ -682,19 +878,23 @@ export async function handlePlusPortal(request, env, url) {
   if (!gateOn(mode) || mode === "preview-plus") return pj({ error: "Not available" }, 404);
   const sess = await getPlusSession(request, env);
   if (!sess) return pj({ error: "Sign in first." }, 401);
-  if (sess.source === "mock" || !sess.stripe_customer_id || !env.STRIPE_SECRET_KEY) {
-    return pj({ url: `/plus/mock-billing?${returnQS(mode)}` });
+  if (sess.source === "mock" || !sess.source) return pj({ url: `/plus/mock-billing?${returnQS(mode)}` });
+  try {
+    const portal = await stripeApi(env, "billing_portal/sessions", {
+      customer: sess.stripe_customer_id, return_url: `${url.origin}/?${returnQS(mode)}plus=account`
+    });
+    return pj({ url: portal.url });
+  } catch (err) {
+    console.error("[plus] billing portal failed", err);
+    return pj({ error: "Billing didn't open. Try again in a minute." }, 502);
   }
-  const portal = await stripeApi(env, "billing_portal/sessions", {
-    customer: sess.stripe_customer_id, return_url: `${url.origin}/?${returnQS(mode)}plus=account`
-  });
-  return pj({ url: portal.url });
 }
 
 export async function handleMockBilling(request, env, url) {
   const mode = plusMode(url);
   const sess = gateOn(mode) ? await getPlusSession(request, env) : null;
-  if (!sess || !mockAllowed(mode, env, sess)) return page("Not available", `<h1>Not available</h1>`, 404);
+  // The test pages never touch a real membership.
+  if (!sess || sess.source === "stripe" || !mockAllowed(mode, env, sess)) return page("Not available", `<h1>Not available</h1>`, 404);
   const qs = returnQS(mode);
   if (request.method === "POST") {
     const action = (await request.formData()).get("action");
@@ -718,8 +918,10 @@ ${active ? `<button class="alt" name="action" value="end_now">End test membershi
 <a class="btn alt" href="/?${qs}plus=account">Back to Playroute</a>`);
 }
 
-// Stripe webhook. Idempotent (event ids stored), and out-of-order safe:
-// an event older than the last one applied to a user is ignored.
+// Stripe webhook. The event is recorded only AFTER it's applied: if D1 or
+// Stripe hiccups we return an error, Stripe retries, and the retry counts.
+// Order doesn't matter: we read the subscription's current state from Stripe
+// rather than trusting the event's copy (used only when no key matches).
 export async function handleStripeWebhook(request, env) {
   const body = await request.text();
   if (!env.STRIPE_WEBHOOK_SECRET) return pj({ error: "STRIPE_WEBHOOK_SECRET isn't set" }, 503);
@@ -727,46 +929,47 @@ export async function handleStripeWebhook(request, env) {
     return pj({ error: "bad signature" }, 400);
   }
   const evt = JSON.parse(body);
-  const ins = await env.DB.prepare(
+  if (await env.DB.prepare(`SELECT 1 AS seen FROM plus_stripe_events WHERE id = ?`).bind(evt.id).first()) return pj({ ok: true, duplicate: true });
+  let result;
+  try { result = await applyStripeEvent(env, evt); }
+  catch (err) {
+    console.error(`[plus] webhook ${evt.type} ${evt.id} failed, Stripe will retry`, err);
+    return pj({ error: "not applied, retry" }, 500);
+  }
+  await env.DB.prepare(
     `INSERT INTO plus_stripe_events (id, type, created, received_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(id) DO NOTHING`
   ).bind(evt.id, evt.type, evt.created || 0).run();
-  if (!ins.meta?.changes) return pj({ ok: true, duplicate: true });
+  return pj({ ok: true, ...result });
+}
+
+async function applyStripeEvent(env, evt) {
   const source = evt.livemode ? "stripe" : "stripe_test";
   const obj = evt.data?.object || {};
-  let userId = null, fields = null;
-  if (evt.type === "checkout.session.completed") {
-    userId = Number(obj.client_reference_id || obj.metadata?.user_id) || null;
-    fields = { status: "active", current_period_end: null, stripe_subscription_id: obj.subscription || null, customer: obj.customer };
-  } else if (evt.type.startsWith("customer.subscription.")) {
-    fields = subscriptionFields(obj);
-    if (evt.type === "customer.subscription.deleted") fields.status = "canceled";
-    userId = Number(obj.metadata?.user_id) || null;
-  } else {
-    return pj({ ok: true, ignored: evt.type });
-  }
+  const checkoutDone = evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded";
+  const keyMatches = /^(sk|rk)_/.test(env.STRIPE_SECRET_KEY || "") && testKey(env) === !evt.livemode;
+  if (evt.type === "charge.refunded" && keyMatches) return endRefundedMembership(env, obj, source);
+  if (!checkoutDone && !evt.type.startsWith("customer.subscription.")) return { ignored: evt.type };
+  // Not paid yet (a bank debit): access comes with async_payment_succeeded.
+  if (checkoutDone && obj.payment_status === "unpaid") return { unpaid: true };
+  const subId = checkoutDone ? (typeof obj.subscription === "string" ? obj.subscription : obj.subscription?.id) : obj.id;
+  let fields, fresh = false;
+  if (subId && keyMatches) { fields = await readSubscription(env, subId); fresh = true; }
+  else if (checkoutDone) fields = { status: "active", current_period_end: null, stripe_subscription_id: subId || null, customer: obj.customer };
+  else fields = subscriptionFields(obj);
+  if (evt.type === "customer.subscription.deleted") fields.status = "canceled";
+  let userId = Number((checkoutDone && obj.client_reference_id) || obj.metadata?.user_id) || null;
   if (!userId && fields.customer) {
     const u = await env.DB.prepare(`SELECT id FROM plus_users WHERE stripe_customer_id = ?`).bind(fields.customer).first();
     userId = u?.id || null;
   }
-  if (!userId) return pj({ ok: true, unmatched: true });
+  if (!userId) return { unmatched: true };
   if (fields.customer) {
-    await env.DB.prepare(`UPDATE plus_users SET stripe_customer_id = ? WHERE id = ? AND stripe_customer_id IS NULL`).bind(fields.customer, userId).run();
+    await env.DB.prepare(`UPDATE plus_users SET stripe_customer_id = ? WHERE id = ? AND (stripe_customer_id IS NULL OR ? = 1)`).bind(fields.customer, userId, checkoutDone ? 1 : 0).run();
   }
-  await env.DB.prepare(
-    `INSERT INTO plus_entitlements (user_id, status, source, current_period_end, stripe_subscription_id, stripe_event_created, cancel_at_period_end, renewal_amount_cents, updated_at)
-     VALUES (?, ?, ?, COALESCE(?, datetime('now','+366 days')), ?, ?, COALESCE(?, 0), ?, datetime('now'))
-     ON CONFLICT(user_id) DO UPDATE SET status = excluded.status, source = excluded.source,
-       current_period_end = COALESCE(?, plus_entitlements.current_period_end),
-       stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, plus_entitlements.stripe_subscription_id),
-       cancel_at_period_end = COALESCE(?, plus_entitlements.cancel_at_period_end),
-       renewal_amount_cents = COALESCE(excluded.renewal_amount_cents, plus_entitlements.renewal_amount_cents),
-       stripe_event_created = excluded.stripe_event_created, updated_at = excluded.updated_at
-     WHERE COALESCE(plus_entitlements.stripe_event_created, 0) <= excluded.stripe_event_created`
-  ).bind(userId, fields.status, source, fields.current_period_end, fields.stripe_subscription_id, evt.created || 0,
-    fields.cancel_at_period_end ?? null, fields.renewal_amount_cents ?? null, fields.current_period_end, fields.cancel_at_period_end ?? null).run();
-  if (evt.type === "checkout.session.completed") {
+  await applySubscription(env, userId, fields, source, evt.created, fresh);
+  if (checkoutDone) {
     try { await subscribeMemberToNewsletter(env, userId, source); }
     catch (err) { console.error("[plus] newsletter add failed", err); } // never fail the webhook over it
   }
-  return pj({ ok: true });
+  return {};
 }
