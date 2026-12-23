@@ -88,8 +88,11 @@ keep reads proportional to traffic:
 - **The paid `EventDiscoveryWorkflow` LLM step is switched off** (2026-12-16, API credits ran out). Code is kept;
   `DISCOVERY_WORKFLOW_ENABLED=1` (Worker var) turns it back on. `/api/run-discovery` returns 410 while it's off.
   It never had a cron; it only ran from the old admin button.
-- Discovery now runs **weekly in Claude Duet** (Sunday evening MT), following
-  `/mnt/project-files/playroute/discovery-guide.md`. It writes straight to D1, **only into `pending_events`**:
+- **One weekly Claude run** (Friday evening MT, scheduled task "Playroute weekly run", since 2026-12-22) does everything that needs an
+  LLM: Little Grove, Raising Parents, Louisville Community Yoga, Warrior Playground, discovery, Sunday's newsletter draft (status
+  `draft` only; the owner approves), and a check for failing sources. It replaced four separate tasks. The full guide is in the task's
+  own prompt. Studio rows use dedup prefix `duet:<source_key>:` and `job_runs` names `<source>_weekly`.
+- Discovery is part of that run. It writes straight to D1, **only into `pending_events`**:
   `source_id` = the `llm_discovery_weekly` row (id 86), `dedup_key` prefix `llm_discovery_weekly:`, plus one
   `job_runs` row per run (`job_name` `llm_discovery_weekly`, details JSON: `started_at`, `cities`, `found`,
   `queued`, `duplicate`, `skipped`, `queued_ids`; found must equal the other three). It also stamps `last_run_at`
@@ -336,6 +339,8 @@ keep reads proportional to traffic:
   day-by-day list still comes from digest-rules.js and is rebuilt fresh at send time. Each send is logged in
   `newsletter_sends` (Resend id + variant, no emails); `/api/resend-webhook` (Svix-signed, `RESEND_WEBHOOK_SECRET`)
   writes delivered/opened/clicked to `newsletter_events`. Judge tests on click rate, read at 80% like the app test.
+  **A/B tests are paused** (owner, 2026-12-22; `NEWSLETTER_TESTS_PAUSED` in newsletter-agent.js): `newsletter_events` is still empty,
+  so nothing could be read. While on, `validateAgentDraft` drops any version B. Fix the Resend webhook first, then flip it.
   The agent submits via the `submit_draft` tool with `tool_choice: auto` + an instruction: Sonnet 5.5 returns 400 for a forced
   `tool_choice` (`tool`/`any`). Text parsing (`parseAgentReply`) is the fallback.
   Run `node src/newsletter-agent-eval.js` after changing the helpers.
@@ -357,6 +362,10 @@ keep reads proportional to traffic:
   the window), edge-cached 15 min (`SEO_PAGE_TTL`). `/sitemap.xml` and `/llms.txt` are generated from the city list
   (the old static copies in `public/` were removed; static assets win over the Worker). Links back carry
   `?src=today-page`, which the pageview beacon records as `source`.
+  **Rollover** (Dec 2026, `src/day-pages.js`): a page whose events have all ended shows the next day that has any (up to 7 days;
+  Sunday's finished weekend shows next weekend), with a line saying so. Same URL and canonical. The one query loads
+  `DAY_PAGE_HORIZON` (8) days so this costs no extra read. One-day pages group by Happening now / Morning / Afternoon /
+  Evening, town links carry counts, a town with fewer than 5 events also lists nearby ones, and a page with nothing at all is `noindex`.
 - **Seasonal hero** (head script in `public/index.html`): `season-fall` (pumpkin + orange leaves) Sep 1–Oct 31;
   Nov adds `season-harvest` on top of it (wheat sprig, gold leaves, honey `--harvest-*` tokens); Dec is
   `season-winter` (frost, snowbank, snowfall, a sleigh that flies across once per load, Santa hat, `--winter-*` tokens)
