@@ -1603,6 +1603,11 @@ footer{
           <span class="about-cta-text"><b>Send feedback</b><span>Missing an event or spot a mistake? Tell me</span></span>
           <span class="about-cta-arrow" aria-hidden="true">›</span>
         </a>
+        <a class="about-cta" id="aboutPlus" href="/?plus=account" hidden onclick="event.preventDefault();closeAboutDrawer();openPlusSheet('account','about')">
+          <span class="about-cta-icon" aria-hidden="true">🎟️</span>
+          <span class="about-cta-text"><b id="aboutPlusTitle"></b><span id="aboutPlusText"></span></span>
+          <span class="about-cta-arrow" aria-hidden="true">›</span>
+        </a>
         <a class="about-cta" id="aboutPlusNotice" href="#" hidden onclick="event.preventDefault();closeAboutDrawer();openPlusSheet('notice','about')">
           <span class="about-cta-icon" aria-hidden="true">📅</span>
           <span class="about-cta-text"><b>What's changing on Playroute</b><span>Plus, what stays free, and your say</span></span>
@@ -1787,6 +1792,7 @@ async function loadData(){
   renderAll();
   initPlusNotice();
   initPlusTrial();
+  initPlusAbout();
   initAreaAnnouncement();
   handleEventDeepLink();
   handlePlusReturn();
@@ -3415,6 +3421,7 @@ function renderPlusStep(step, msg, isErr){
   const terms = (plusState && plusState.terms) || "Renews automatically every year at $20 until you cancel. We'll email you 25 to 40 days before each renewal, and you can turn off renewal online in one step anytime.";
   let html = "", focusSel = null;
   const signedIn = plusState && plusState.signed_in && plusPreview()!=="free";
+  if(step==="account" && !signedIn && plusPreview()!=="plus"){ step = "email"; msg = msg || "Sign in to manage or cancel your membership."; return renderPlusStep(step, msg, isErr); }
   if(step==="email" && !signedIn){
     title.textContent = "Sign in to Plus";
     html = plusRow(PLUS_MARK_MAIL, "Enter the email you use for Plus and we'll send a 6-digit code. No password.")
@@ -3483,7 +3490,7 @@ function renderPlusStep(step, msg, isErr){
     html = `<div class="plus-status" style="margin-top:0">
         <div><span>Account</span><b>${escapeHtml(s.email || (plusPreview()==="plus"?"Preview member":"Signed out"))}</b></div>
         <div><span>Status</span><b>${escapeHtml(status)}</b></div>
-        ${s.renews?`<div><span>${s.auto_renew===false?"Ends":"Renews"}</span><b>${escapeHtml(plusFmtDay(s.renews))}</b></div>`:""}
+        ${s.renews?`<div><span>${s.auto_renew===false?"Ends":"Renews"}</span><b>${escapeHtml(new Date(s.renews).toLocaleDateString("en-US",{timeZone:"America/Denver",month:"long",day:"numeric",year:"numeric"}))}</b></div>`:""}
         ${s.plus?`<div><span>Auto-renewal</span><b>${s.auto_renew===false?"Off":"On"}</b></div>`:""}
       </div>${note}
       ${plusPreview()==="plus" ? `<p class="plus-fine">Member preview. Switch to Real sign-up in the bar above to try billing.</p>`
@@ -3567,6 +3574,15 @@ async function plusRefreshFeed(){
   }catch(e){}
   await loadPlus();
   renderAll();
+  initPlusAbout();
+}
+// Always in About, whatever the filters hide: where members manage or cancel, and sign in on a new device.
+function initPlusAbout(){
+  const row = document.getElementById("aboutPlus"); if(!row) return;
+  row.hidden = !plusAvailable();
+  const inn = !!(plusState && plusState.signed_in);
+  document.getElementById("aboutPlusTitle").textContent = inn ? "Your Plus membership" : "Plus member? Sign in";
+  document.getElementById("aboutPlusText").textContent = inn ? "Update your card, cancel or sign out" : "See your events, or manage and cancel";
 }
 async function plusRecheck(){
   const btn = document.getElementById("plusRecheckBtn"); if(btn) btn.disabled = true;

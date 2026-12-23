@@ -468,7 +468,8 @@ keep reads proportional to traffic:
   **Pay first** (owner, 2026-12-22): email -> Stripe -> signed in on return, no code (`payFirst`, `adoptCheckout`, `claimCheckout`). The typed email is
   unverified, so an address with any billing or membership gets a code instead. The proof of purchase is the random `pr_claim` HttpOnly cookie;
   Stripe holds only its hash in `client_reference_id`. Never sign someone in from the email or the checkout id alone. A second payment for one address
-  isn't applied: it raises a `plus_feedback` row with source `alert`. `/?plus=join` opens the join screen, `/?plus=signin` the sign-in one.
+  isn't applied: it raises a `plus_feedback` row with source `alert`. `/?plus=join` opens the join screen, `/?plus=signin` the sign-in one,
+  `/?plus=account` manage/cancel (sign-in first if needed). The same place is always one tap from About (`initPlusAbout`): cancelling must stay easy to find.
   Admin > Growth > "Plus launch FAQ" (`PLUS_FAQ` in public/admin.html, a public file) holds replies for families: keep it true when Plus changes.
   Sign-in codes: 5/hour per address, 20 per connection (`ip_hash`, daily-changing, purged after 2 days), 300 site-wide.
   Tests: `tests/plus-flow.test.js` runs the whole flow on real SQL (`tests/helpers/d1.js`) with a stand-in Stripe (`tests/helpers/stripe.js`).
