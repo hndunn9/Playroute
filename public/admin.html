@@ -907,7 +907,7 @@ function nlRenderDraft(){
       <small>${nlEsc(ev.day)} · ${nlEsc(ev.time)} · ${nlEsc(ev.venue ? ev.venue + ', ' : '')}${nlEsc(ev.city)}</small></span></label>`).join('');
   const testLine = d.test_plan
     ? `<p><b>This week's test:</b> ${d.test_plan.variable === 'subject' ? 'subject line' : 'intro line'}. ${nlEsc(d.test_plan.hypothesis)}</p>`
-    : '<p><b>No A/B test this week.</b></p>';
+    : `<p><b>${nlData.tests_paused ? 'A/B tests are paused.' : 'No A/B test this week.'}</b></p>`;
   const actions = !editable ? '' : `
     <div class="nl-actions">
       ${d.status === 'draft'
@@ -927,8 +927,8 @@ function nlRenderDraft(){
     </div>
     <div class="nl-grid">
       <div>
-        <label class="nl-field"><span>A/B test</span>
-          <select id="nlTestVar"${dis} onchange="nlToggleB()">
+        <label class="nl-field"><span>A/B test${nlData.tests_paused ? ' (paused until click tracking works)' : ''}</span>
+          <select id="nlTestVar"${nlData.tests_paused ? ' disabled' : dis} onchange="nlToggleB()">
             <option value="none"${variable === 'none' ? ' selected' : ''}>No test</option>
             <option value="subject"${variable === 'subject' ? ' selected' : ''}>Subject line</option>
             <option value="intro"${variable === 'intro' ? ' selected' : ''}>Intro line</option>

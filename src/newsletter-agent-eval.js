@@ -33,7 +33,7 @@ check("summary computes click rate", sum.variants.A.click_rate === 9.2 && !!sum.
 
 // Draft validation
 const defaults = { candidateIds: [1, 2, 3, 4], defaultSpotlightIds: [1, 2], defaultSubject: "This week on Playroute — Oct 19–25", pastSubjects: ["Old subject"] };
-const v1 = validateAgentDraft({ subject_a: "Pumpkins Saturday, storytime all week", subject_b: "What's on for the littles this week?", intro: "Fall is here.", spotlight_ids: [3, 99, 3, "4", 1, 2], test: { variable: "subject", hypothesis: "Specific beats generic" } }, defaults);
+const v1 = validateAgentDraft({ subject_a: "Pumpkins Saturday, storytime all week", subject_b: "What's on for the littles this week?", intro: "Fall is here.", spotlight_ids: [3, 99, 3, "4", 1, 2], test: { variable: "subject", hypothesis: "Specific beats generic" } }, { ...defaults, testsPaused: false });
 check("unknown and duplicate spotlight ids dropped, max 3", JSON.stringify(v1.spotlight_ids) === "[3,4,1]", JSON.stringify(v1.spotlight_ids));
 check("subject test kept with B", v1.test_plan && v1.test_plan.variable === "subject" && v1.subject_b);
 const v2 = validateAgentDraft({ subject_a: "Hi", test: { variable: "subject" } }, defaults);
@@ -44,8 +44,10 @@ const v4 = validateAgentDraft({}, defaults);
 check("empty reply gives a safe rules draft", v4.subject_a === defaults.defaultSubject && JSON.stringify(v4.spotlight_ids) === "[1,2]" && v4.test_plan === null);
 const v5 = validateAgentDraft({ subject_a: "x".repeat(200), intro: "y".repeat(500), test: { variable: "bogus" } }, defaults);
 check("lengths capped and unknown test ignored", v5.subject_a.length === 80 && v5.intro.length === 240 && v5.test_plan === null);
-const v6 = validateAgentDraft({ subject_a: "S", intro: "One", intro_b: "Two", test: { variable: "intro", hypothesis: "h" } }, defaults);
+const v6 = validateAgentDraft({ subject_a: "S", intro: "One", intro_b: "Two", test: { variable: "intro", hypothesis: "h" } }, { ...defaults, testsPaused: false });
 check("intro test kept", v6.test_plan && v6.test_plan.variable === "intro" && v6.intro_b === "Two" && v6.subject_b === null);
+const v7 = validateAgentDraft({ subject_a: "A", subject_b: "B", intro: "One", intro_b: "Two", test: { variable: "subject" } }, { ...defaults, testsPaused: true });
+check("paused: no test, no version B", v7.test_plan === null && v7.subject_b === null && v7.intro_b === null && v7.subject_a === "A");
 
 check("reply JSON parsed out of prose", parseAgentReply('Sure!\n{"subject_a":"x"}\n').subject_a === "x");
 const prompt = buildAgentPrompt({ send_date: "2026-10-18", week_label: "Oct 19–25", days: [] });

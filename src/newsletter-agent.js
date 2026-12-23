@@ -104,10 +104,16 @@ export function summarizeResults(rows) {
 
 const clean = (s, max) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
+// A/B tests are paused (owner, 2026-12-22): every send so far recorded zero
+// deliveries, opens and clicks, so no test could be read. With this on, a draft
+// never gets a version B, whoever writes it. Turn back on once newsletter_events
+// is filling up (the Resend webhook works), then set this to false.
+export const NEWSLETTER_TESTS_PAUSED = true;
+
 // Turns the model's JSON into a draft that's safe to store. Anything
 // missing or invalid falls back to the rules-based default rather than
 // failing the draft.
-export function validateAgentDraft(raw, { candidateIds, defaultSpotlightIds, defaultSubject, pastSubjects = [] }) {
+export function validateAgentDraft(raw, { candidateIds, defaultSpotlightIds, defaultSubject, pastSubjects = [], testsPaused = NEWSLETTER_TESTS_PAUSED }) {
   const out = {};
   const r = raw && typeof raw === "object" ? raw : {};
   out.subject_a = clean(r.subject_a, NEWSLETTER_MAX_SUBJECT) || defaultSubject;
@@ -123,7 +129,7 @@ export function validateAgentDraft(raw, { candidateIds, defaultSpotlightIds, def
   out.spotlight_ids = ids.length ? ids : (defaultSpotlightIds || []).slice(0, 3);
 
   const t = r.test && typeof r.test === "object" ? r.test : {};
-  let variable = NEWSLETTER_TEST_VARIABLES.includes(t.variable) ? t.variable : "none";
+  let variable = !testsPaused && NEWSLETTER_TEST_VARIABLES.includes(t.variable) ? t.variable : "none";
   out.subject_b = null;
   out.intro_b = null;
   if (variable === "subject") {
@@ -159,7 +165,7 @@ Your job each week:
 1. subject_a: the subject line (under 60 characters ideally, ${NEWSLETTER_MAX_SUBJECT} max). Name one or two concrete things happening this week. It must differ from every past subject.
 2. intro: one or two sentences (${NEWSLETTER_MAX_INTRO} chars max) under "This week on Playroute".
 3. spotlight_ids: up to 3 event ids from spotlight_candidates for the "Don't miss these" section. Prefer variety of category and venue, one-off or seasonal events, and trending ones.
-4. test: exactly one A/B test, or none. variable is "subject" (then give subject_b) or "intro" (then give intro_b) or "none". Test one clear idea (e.g. naming a specific event vs. naming the day; a question vs. a statement). Build on what history shows: don't re-run an idea that lost, and try to confirm or extend one that won. The metric is click rate; the list is small, so prefer bold, clearly different variants.
+4. test: ${NEWSLETTER_TESTS_PAUSED ? 'A/B tests are paused. Always use {"variable":"none","hypothesis":""} and leave subject_b and intro_b empty.' : `exactly one A/B test, or none. variable is "subject" (then give subject_b) or "intro" (then give intro_b) or "none". Test one clear idea (e.g. naming a specific event vs. naming the day; a question vs. a statement). Build on what history shows: don't re-run an idea that lost, and try to confirm or extend one that won. The metric is click rate; the list is small, so prefer bold, clearly different variants.`}
 5. last_issue_readout: 1-3 plain sentences on the most recent sent issue's results from history. Results are directional only (small list; opens are inflated by Apple Mail, so judge clicks). Don't call a winner unless the provided verdict says so. Say "no sent issues yet" if history is empty.
 6. rationale: 2-4 sentences explaining your choices for the owner, who approves the draft.
 

@@ -24,6 +24,8 @@ import { FIT4MOM_URL, parseFit4momBlocks, mapFit4momEvent } from "./fit4mom.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
 import { renderCardPng } from "./og-render.js";
+import { DAY_PAGE_HORIZON, pickDayPage, eventsBetween, rollNotice, dayParts, countByCity } from "./day-pages.js";
+import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
 import { PLUS_FREE_DAYS, plusLockedSample, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { adminGate } from "./admin-auth.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
@@ -5969,7 +5971,7 @@ async function handleAdminNewsletter(env) {
     candidates = newsletterCandidates(week).map(newsletterCompactEvent);
   }
   const nextOpen = upcoming ? upcoming.send_date : await firstOpenSendDate(env);
-  return json({ upcoming, next_send_date: nextOpen, send_label: formatSendDate(nextOpen), candidates, history, skipped });
+  return json({ upcoming, next_send_date: nextOpen, send_label: formatSendDate(nextOpen), candidates, history, skipped, tests_paused: NEWSLETTER_TESTS_PAUSED });
 }
 
 async function handleAdminNewsletterPreview(env, url) {
@@ -7709,9 +7711,15 @@ function seoWindow(kind) {
     else if (dow === 0) { startOff = 0; days = 1; }
     else { startOff = 6 - dow; days = 2; }
   }
-  const startStr = mtDateOffsetStr(startOff);
-  const endStr = mtDateOffsetStr(startOff + days);
-  return { label, startStr, lastStr: mtDateOffsetStr(startOff + days - 1), start: toMountainDate(startStr, 0, 0), end: toMountainDate(endStr, 0, 0) };
+  return { ...seoDayWindow(startOff, days), label, dow };
+}
+function seoDayWindow(offset, days) {
+  const startStr = mtDateOffsetStr(offset);
+  const endStr = mtDateOffsetStr(offset + days);
+  return { offset, days, startStr, lastStr: mtDateOffsetStr(offset + days - 1), start: toMountainDate(startStr, 0, 0), end: toMountainDate(endStr, 0, 0) };
+}
+function seoMtHour(date) {
+  return Number(date.toLocaleString("en-US", { timeZone: TZ, hour: "2-digit", hour12: false })) % 24;
 }
 function seoAgeText(ev) {
   const lo = Number(ev.age_min), hi = Number(ev.age_max);
@@ -7723,20 +7731,15 @@ function seoAgeText(ev) {
 function seoTimeText(occ) {
   return occ.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ });
 }
-async function seoEventsInWindow(env, win) {
+// Loads the page's own days plus enough after them to roll forward
+// (DAY_PAGE_HORIZON), in the same single query.
+async function seoDayPageRows(env, win) {
   const { results } = await env.DB.prepare(
     `SELECT id, title, source, city, category, cost, age_min, age_max, day_of_week, start_time, display_time,
             duration_minutes, recurrence, event_date, season_start, season_end, excluded_ranges, note, source_url
      FROM events WHERE recurrence != 'irregular' AND (recurrence != 'dated' OR event_date BETWEEN ? AND ?)`
-  ).bind(win.startStr, win.lastStr).all();
-  const from = new Date(Math.max(Date.now(), win.start.getTime()));
-  const out = [];
-  for (const ev of results) {
-    const occ = getOccurrence(ev, from);
-    if (occ && occ < win.end) out.push({ ...ev, occ });
-  }
-  out.sort((a, b) => a.occ - b.occ || String(a.title).localeCompare(String(b.title)));
-  return { events: out, cities: [...new Set(results.map((e) => e.city).filter(Boolean))].sort() };
+  ).bind(win.startStr, [win.lastStr, mtDateOffsetStr(DAY_PAGE_HORIZON)].sort()[1]).all();
+  return { rows: results, cities: [...new Set(results.map((e) => e.city).filter(Boolean))].sort() };
 }
 function seoEventJsonLd(ev, pageUrl) {
   const end = new Date(ev.occ.getTime() + (ev.duration_minutes || 60) * 60000);
@@ -7761,17 +7764,29 @@ function seoEventJsonLd(ev, pageUrl) {
   return ld;
 }
 async function handleSeoDayPage(env, slug, kind, url) {
-  const win = seoWindow(kind);
+  const baseWin = seoWindow(kind);
   const visible = denverMetroVisible(url);
-  const seo = await seoEventsInWindow(env, win);
+  const seo = await seoDayPageRows(env, baseWin);
   // Feature flag: with the Denver metro beta off, its towns have no pages.
-  const events = gateDenverMetro(seo.events, visible);
+  const rows = gateDenverMetro(seo.rows, visible);
   const cities = visible ? seo.cities : seo.cities.filter((c) => !DENVER_METRO_BETA_CITIES.has(c));
   const city = slug ? cities.find((c) => citySlug(c) === slug) : null;
   if (slug && !city) return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } });
   // Denver metro beta: the town-less pages stay Boulder-area only (their copy
   // says Boulder County); Denver-metro towns get their own /<city>/ pages.
-  const list = city ? events.filter((e) => e.city === city) : events.filter((e) => !DENVER_METRO_BETA_CITIES.has(e.city));
+  const now = new Date();
+  const areaRows = rows.filter((e) => DENVER_METRO_BETA_CITIES.has(e.city) === (city ? DENVER_METRO_BETA_CITIES.has(city) : false));
+  // Once this page's events have all ended, it shows the next day that has any.
+  const { win, list, rolled } = pickDayPage({
+    rows: city ? areaRows.filter((e) => e.city === city) : areaRows,
+    kind, win: baseWin, now, dow: baseWin.dow, dayWindow: seoDayWindow, getOccurrence
+  });
+  // Same days, every town: counts for the town links, and picks for quiet towns.
+  const from = new Date(Math.max(now.getTime(), win.start.getTime()));
+  const inWindow = eventsBetween(rows, from, win.end, getOccurrence);
+  const cityCounts = countByCity(inWindow);
+  const nearby = city && list.length < 5
+    ? inWindow.filter((e) => e.city !== city && DENVER_METRO_BETA_CITIES.has(e.city) === DENVER_METRO_BETA_CITIES.has(city)).slice(0, 8) : [];
   const path = `${city ? `/${slug}` : ""}/${kind}`;
   const regionParam = (city && DENVER_METRO_BETA_CITIES.has(city) ? "&region=denver" : "") + (visible && url && url.searchParams.get("ff_denver") === "1" ? "&ff_denver=1" : "");
   const pageUrl = `${SEO_SITE}${path}`;
@@ -7779,9 +7794,14 @@ async function handleSeoDayPage(env, slug, kind, url) {
   const dateText = win.start.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: TZ })
     + (kind === "this-weekend" && win.lastStr !== win.startStr
       ? ` – ${new Date(win.end.getTime() - 12 * 36e5).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: TZ })}` : "");
-  const title = `Kids & family events in ${where} ${win.label} (${dateText}) | Playroute`;
+  // win.label is null when the page rolled past tomorrow: name the date instead.
+  const whenText = win.label || `on ${dateText}`;
+  const title = `Kids & family events in ${where} ${win.label ? `${win.label} (${dateText})` : whenText} | Playroute`;
   const freeCount = list.filter((e) => e.cost === "free").length;
-  const desc = `${list.length} ${list.length === 1 ? "thing" : "things"} to do with kids in ${where} ${win.label}, ${dateText}${list.length ? `, ${freeCount} free` : ""}: storytimes, museum programs, open play and more.`;
+  const desc = list.length
+    ? `${list.length} ${list.length === 1 ? "thing" : "things"} to do with kids in ${where} ${win.label ? `${win.label}, ${dateText}` : whenText}${freeCount ? `, ${freeCount} free` : ""}: storytimes, museum programs, open play and more.`
+    : `Storytimes, museum programs, open play and other things to do with kids in ${where}, updated daily.`;
+  const notice = rollNotice(rolled, where, win.label ? `${win.label}, ${dateText}` : dateText);
   const appUrl = (id) => `${SEO_SITE}/?event=${id}&src=today-page`;
   const shown = list.slice(0, 150);
   const groups = [];
@@ -7790,22 +7810,28 @@ async function handleSeoDayPage(env, slug, kind, url) {
     if (!groups.length || groups[groups.length - 1].day !== day) groups.push({ day, evs: [] });
     groups[groups.length - 1].evs.push(ev);
   }
-  const itemHtml = (ev) => {
+  const itemHtml = (ev, otherTown = false) => {
     const venue = cleanSourceForDisplay(ev.source);
-    const showCity = !city && !String(venue).toLowerCase().includes(String(ev.city).toLowerCase());
+    const showCity = (!city || otherTown) &&!String(venue).toLowerCase().includes(String(ev.city).toLowerCase());
     const bits = [venue, showCity ? ev.city : "", seoAgeText(ev), ev.cost === "free" ? "Free" : "Paid"].filter(Boolean);
     return `<li><span class="t">${escapeHtml(ev.display_time || seoTimeText(ev.occ))}</span> <a href="${escapeHtml(appUrl(ev.id))}"><b>${escapeHtml(ev.title)}</b></a>
 <div class="m">${escapeHtml(bits.join(" · "))}${ev.source_url ? ` · <a href="${escapeHtml(ev.source_url)}" rel="nofollow">source</a>` : ""}</div>${ev.note ? `<div class="n">${escapeHtml(String(ev.note).slice(0, 220))}</div>` : ""}</li>`;
   };
-  const items = groups.map((g) => `${kind === "this-weekend" ? `<h2>${escapeHtml(g.day)}</h2>` : ""}<ul>${g.evs.map(itemHtml).join("\n")}</ul>`).join("\n");
+  // Weekend pages group by day; one-day pages by part of the day.
+  const sections = kind === "this-weekend"
+    ? groups.map((g) => ({ name: g.day, evs: g.evs }))
+    : dayParts(shown, now, seoMtHour);
+  const items = sections.map((g) => `<h2>${escapeHtml(g.name)}</h2><ul>${g.evs.map((ev) => itemHtml(ev)).join("\n")}</ul>`).join("\n");
+  const nearbyHtml = nearby.length
+    ? `<h2>Also nearby</h2><ul>${nearby.map((ev) => itemHtml(ev, true)).join("\n")}</ul>` : "";
   const nav = (k, l) => `<a href="${city ? `/${slug}` : ""}/${k}"${k === kind ? ' aria-current="page"' : ""}>${l}</a>`;
-  const cityNav = cities.map((c) => `<a href="/${citySlug(c)}/${kind}"${c === city ? ' aria-current="page"' : ""}>${escapeHtml(c)}</a>`).join(" ");
+  const cityNav = cities.map((c) => `<a href="/${citySlug(c)}/${kind}"${c === city ? ' aria-current="page"' : ""}>${escapeHtml(c)}${cityCounts.get(c) ? ` (${cityCounts.get(c)})` : ""}</a>`).join(" ");
   const jsonLd = JSON.stringify({ "@context": "https://schema.org", "@graph": shown.slice(0, 60).map((ev) => seoEventJsonLd(ev, pageUrl)) }).replace(/</g, "\\u003c");
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#14211D">
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(desc)}">
-<link rel="canonical" href="${pageUrl}">
+<link rel="canonical" href="${pageUrl}">${list.length || nearby.length ? "" : '\n<meta name="robots" content="noindex,follow">'}
 <meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(desc)}">
 <meta property="og:url" content="${pageUrl}"><meta property="og:type" content="website"><meta property="og:image" content="${SEO_SITE}${DEFAULT_IMAGE_PATH}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">${jsonLd}</script>
@@ -7818,15 +7844,18 @@ a{color:var(--link)}a[aria-current]{font-weight:700;color:var(--ink);text-decora
 li{padding:12px 0;border-bottom:1px solid var(--line)}.t{display:inline-block;min-width:5.5em;color:var(--muted);font-variant-numeric:tabular-nums}
 .m{color:var(--muted);font-size:14px;margin-top:2px}.n{font-size:14px;margin-top:4px}.cta{display:inline-block;margin:14px 0;font-weight:600}
 footer{color:var(--muted);font-size:13px;margin-top:28px}
+.roll{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:10px 0}
 </style></head><body><main>
 <a href="${SEO_SITE}/?src=today-page${regionParam}"><b>Playroute</b></a>
-<h1>Kids &amp; family events in ${escapeHtml(where)} ${escapeHtml(win.label)}</h1>
-<p class="lead">${escapeHtml(dateText)} · ${list.length} listed${list.length ? `, ${freeCount} free` : ""}. Storytimes, museum programs, open play and more for young kids, gathered daily from local library, museum, rec and venue calendars.</p>
+<h1>Kids &amp; family events in ${escapeHtml(where)} ${escapeHtml(whenText)}</h1>
+${notice ? `<p class="roll">${escapeHtml(notice)}</p>\n` : ""}<p class="lead">${escapeHtml(dateText)} · ${list.length} listed${freeCount ? `, ${freeCount} free` : ""}. Storytimes, museum programs, open play and more for young kids, gathered daily from local library, museum, rec and venue calendars.</p>
 <nav>${nav("today", "Today")} ${nav("tomorrow", "Tomorrow")} ${nav("this-weekend", "This weekend")}</nav>
 <nav aria-label="Towns"><a href="/${kind}"${!city ? ' aria-current="page"' : ""}>All towns</a> ${cityNav}</nav>
-${list.length ? items : `<p>Nothing is listed for ${escapeHtml(where)} ${escapeHtml(win.label)} yet. Try <a href="${city ? `/${slug}` : ""}/tomorrow">tomorrow</a> or <a href="/${kind}">all towns</a>.</p>`}
+${list.length ? items : `<p>Nothing is listed for ${escapeHtml(where)} in the next few days yet. Try <a href="/${kind}">all towns</a>.</p>`}
 ${list.length > shown.length ? `<p>${list.length - shown.length} more in the app.</p>` : ""}
+${nearbyHtml}
 <a class="cta" href="${SEO_SITE}/?src=today-page${regionParam}">Filter by age, town and free events in Playroute →</a>
+<p>Any-day ideas: <a href="${SEO_SITE}/?src=today-page${regionParam}#section-playgrounds">playgrounds and farms</a> · <a href="${SEO_SITE}/?src=today-page${regionParam}#section-hikes">kid-friendly hikes</a></p>
 <footer>Times are Mountain Time. Details come from each venue; check the source before you go. Updated ${new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: TZ })} MT.</footer>
 </main></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": `public, max-age=${SEO_PAGE_TTL}`, ...CORS_HEADERS } });
