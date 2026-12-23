@@ -25,6 +25,7 @@ import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail
 import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
 import { renderCardPng } from "./og-render.js";
 import { PLUS_FREE_DAYS, plusLockedSample, plusMode, gateOn, splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
+import { adminGate } from "./admin-auth.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
 const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
@@ -5945,7 +5946,7 @@ async function handleResendWebhook(request, env) {
   return json({ ok: true });
 }
 
-// ── Admin > Newsletter. Same unlisted-URL model as the rest of admin.html.
+// ── Admin > Newsletter. Behind the admin sign-in like the rest (src/admin-auth.js).
 async function handleAdminNewsletter(env) {
   const upcomingRow = await getUpcomingNewsletterDraft(env);
   const upcoming = decodeNewsletterDraft(upcomingRow);
@@ -7978,6 +7979,7 @@ const EDGE_CACHE_TTLS = {
   "/api/events": 180,
   "/api/first-seen-stats": 300,
   "/api/stats": 300,
+  "/api/public-stats": 3600,
   "/api/source-freshness": 300,
   "/api/check-pending-duplicates": 120,
   "/api/search-insights": 900,
@@ -8087,6 +8089,9 @@ const worker = {
   // ?fresh=1 bypasses (admin Refresh button).
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // Admin sign-in (src/admin-auth.js). Must stay ahead of the edge cache.
+    const refused = await adminGate(request, env, url);
+    if (refused) return refused;
     const ttl = request.method === "GET"
       ? (EDGE_CACHE_TTLS[url.pathname] ?? (SEO_PATH_RE.test(url.pathname) ? SEO_PAGE_TTL : SHARE_PATH_RE.test(url.pathname) ? SHARE_PAGE_TTL : undefined))
       : undefined;
@@ -8162,10 +8167,21 @@ const worker = {
         return json({ weeks, trend });
       }
       if (url.pathname === "/api/public-stats") {
-        const row = await env.DB.prepare(
-          `SELECT COUNT(*) AS n FROM link_clicks WHERE category NOT IN ('playground','hike','support')`
-        ).first();
-        return json({ events_discovered_all_time: row?.n || 0 });
+        // The only numbers the public pages show (app footer, /partners). The
+        // full /api/stats needs an admin sign-in. Edge-cached for an hour.
+        const [found, seen] = await Promise.all([
+          env.DB.prepare(
+            `SELECT COUNT(*) AS n FROM link_clicks WHERE category NOT IN ('playground','hike','support')`
+          ).first(),
+          env.DB.prepare(
+            `SELECT COUNT(*) AS views, COUNT(DISTINCT COALESCE(visitor_hash_month, visitor_hash)) AS visitors, MIN(viewed_at) AS since
+               FROM page_views WHERE country = 'US'`
+          ).first()
+        ]);
+        return json({
+          events_discovered_all_time: found?.n || 0,
+          all_time: { unique_visitors: seen?.visitors || 0, page_views: seen?.views || 0, tracking_since: seen?.since || null }
+        });
       }
       if (url.pathname === "/llms.txt") return await handleLlmsTxt(env);
       {
