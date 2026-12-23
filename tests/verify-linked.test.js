@@ -25,3 +25,9 @@ test("My Nature Lab's hand-kept weekly Story Time rows are never judged against 
   assert.equal(verifiableLinkedEvent("my_nature_lab", weekly, null), false);
   assert.equal(verifiableLinkedEvent("my_nature_lab", { recurrence: "dated", event_date: "2027-01-10" }, "2027-01-10"), true);
 });
+
+test("Erie Kid's Club's hand-entered weekly Open Play rows are never judged against the special events page", () => {
+  const weekly = { recurrence: "weekly", day_of_week: "Monday", title: "Open Play" };
+  assert.equal(verifiableLinkedEvent("erie_kids_club", weekly, null), false);
+  assert.equal(verifiableLinkedEvent("erie_kids_club", { recurrence: "dated", event_date: "2027-01-10" }, "2027-01-10"), true);
+});

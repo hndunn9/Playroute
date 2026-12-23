@@ -780,7 +780,9 @@ const QUIET_OK_SOURCES = new Set(["nedtogo", "downtown_longmont", "fit4mom_nmd",
 // and a dated "...Stroller Strides + Playgroup" listing could falsely match a weekly row.
 // My Nature Lab's Story Time rows are hand-kept too; its Story Time review item (day Sunday) once matched
 // the Sunday row and left Friday flagged "Possibly cancelled" (2026-12-20).
-const DATED_ONLY_VERIFY_SOURCES = new Set(["fit4mom_nmd", "my_nature_lab"]);
+// Erie Kid's Club's scraper reads only the special events page, which never lists the hand-entered weekly
+// Open Play rows, so all 7 were flagged every week (Dec 13 and Dec 20, 2026).
+const DATED_ONLY_VERIFY_SOURCES = new Set(["fit4mom_nmd", "my_nature_lab", "erie_kids_club"]);
 // True when source verification should judge this linked live event against the feed.
 function verifiableLinkedEvent(sourceKey, ev, horizon) {
   if (DATED_ONLY_VERIFY_SOURCES.has(sourceKey) && ev.recurrence !== "dated") return false;
