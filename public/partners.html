@@ -346,7 +346,7 @@ async function loadStats(){
   const elAsOf = document.getElementById('statAsOf');
   try{
     // Same-origin once deployed to playroute.co -- no CORS concerns.
-    const res = await fetch('/api/stats');
+    const res = await fetch('/api/public-stats');
     if(!res.ok) throw new Error('stats request failed: ' + res.status);
     const data = await res.json();
     elVisitors.textContent = formatNum(data.all_time.unique_visitors);

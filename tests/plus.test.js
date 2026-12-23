@@ -148,11 +148,11 @@ test("days until renewal and the admin summary", () => {
   assert.deepEqual(summarizeMemberships(rows, now), { active: 3, active_test: 1, auto_renew_off: 1, past_due: 1, renewing_30: 1, renewing_30_cents: 2000, notices_due: 1, notices_late: 0 });
 });
 
-test("admin renewals need the ADMIN_TOKEN secret", () => {
+test("admin renewals need the ADMIN_TOKEN secret", async () => {
   const req = (h) => new Request("https://playroute.co/api/admin/plus/renewals", { headers: h });
-  assert.equal(adminAuthorized(req({ "X-Admin-Token": "s3cret" }), { ADMIN_TOKEN: "s3cret" }), true);
-  assert.equal(adminAuthorized(req({ "X-Admin-Token": "nope00" }), { ADMIN_TOKEN: "s3cret" }), false);
-  assert.equal(adminAuthorized(req({}), {}), false, "no secret set = locked");
+  assert.equal(await adminAuthorized(req({ "X-Admin-Token": "s3cret" }), { ADMIN_TOKEN: "s3cret" }), true);
+  assert.equal(await adminAuthorized(req({ "X-Admin-Token": "nope00" }), { ADMIN_TOKEN: "s3cret" }), false);
+  assert.equal(await adminAuthorized(req({}), {}), false, "no secret set = locked");
 });
 
 import { subscribeMemberToNewsletter } from "../src/plus.js";

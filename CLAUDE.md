@@ -305,7 +305,12 @@ keep reads proportional to traffic:
   seen key). Scrapers, the review queue and admin are not gated. Launch = flip the one constant to true. The curated
   December picks (events_staging launch_group `denver_beta_dec`) go through the Review queue as pending_events
   (dedup `curated-dec26:...`); `migrations/2026-12-denver-beta-curated-picks.sql` is retired as a no-op, never rerun its old INSERT.
-- Admin: `public/admin.html` (unlisted). Left-rail views (bottom tabs on phones):
+- **Admin sign-in** (Dec 2026, `src/admin-auth.js`): one password, the `ADMIN_TOKEN` Worker secret. `adminGate` runs first in
+  `worker.fetch`, ahead of the edge cache. Everything under `/api/admin/` is gated, plus the paths in `ADMIN_PATHS`: **put a new
+  admin endpoint under `/api/admin/` or add it to that list**. Sign-in sets an HttpOnly cookie (180 days); changing the secret
+  signs every device out. No secret set = locked (503). Scripts can send `X-Admin-Token`. Approve/reject links in emails go to the
+  sign-in screen first when signed out. Public pages read their numbers from `/api/public-stats`, not `/api/stats`.
+- Admin: `public/admin.html`. Left-rail views (bottom tabs on phones):
   Today, Review, Pipeline, Growth, Experiments, Content, Digest. Today is built
   from existing endpoints; its Coverage runway ranks sources using the `priority`
   and `ease` fields `/api/source-freshness` adds (`enrichSourcesForTriage`).
@@ -447,9 +452,7 @@ keep reads proportional to traffic:
   or `PLUS_TEST_EMAILS`, get emails, so nothing sends before launch. Renewal terms (`RENEWAL_TERMS`) show before purchase.
   Admin > Growth > "Plus memberships & renewals" (`/api/admin/plus/renewals`) lists upcoming renewals, notice status,
   and has Send due now / Send notice / "Renew in 30d (test)" (moves a test membership so the emails can be tried).
-  It returns member emails, so it **requires the `ADMIN_TOKEN` Worker secret** (header `X-Admin-Token`; the admin
-  page asks for it once per browser). The other /api/admin endpoints have no auth in code; don't copy that pattern
-  for anything with personal data. Columns/table: `migrations/2026-12-13-plus-renewal-notices.sql`.
+  It returns member emails, so its handler re-checks the admin sign-in. Columns/table: `migrations/2026-12-13-plus-renewal-notices.sql`.
   **Plus members join the Sunday email** (owner, 2026-12-14): `subscribeMemberToNewsletter` runs on `checkout.session.completed`
   and on a test-checkout purchase. `ON CONFLICT DO NOTHING`, so anyone who unsubscribed stays unsubscribed. Test/mock
   purchases count only for `PLUS_TEST_EMAILS`. The checkout step and /privacy say Plus includes the Sunday email.

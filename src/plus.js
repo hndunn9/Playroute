@@ -1,3 +1,4 @@
+import { adminAuthorized } from "./admin-auth.js";
 // Playroute Plus: free = the next 7 days, Plus ($20/year) = everything ahead.
 //
 // Feature-flagged. While PLUS_PUBLIC is false nothing changes for visitors;
@@ -331,16 +332,9 @@ export async function handlePlusCancelLink(request, env, url) {
 }
 
 // ---------- Admin: renewals ----------
-// Member emails, so this needs the ADMIN_TOKEN secret (sent as X-Admin-Token).
-// The rest of /api/admin has no auth in code; don't copy that here.
-export function adminAuthorized(request, env) {
-  const want = env.ADMIN_TOKEN || "";
-  const got = request.headers.get("X-Admin-Token") || "";
-  if (!want || got.length !== want.length) return false;
-  let d = 0;
-  for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ got.charCodeAt(i);
-  return d === 0;
-}
+// Member emails. The admin gate (src/admin-auth.js) already covers /api/admin/*;
+// checked again here so a routing change can't expose them.
+export { adminAuthorized };
 
 export function summarizeMemberships(rows, nowMs = Date.now()) {
   const s = { active: 0, active_test: 0, auto_renew_off: 0, past_due: 0, renewing_30: 0, renewing_30_cents: 0, notices_due: 0, notices_late: 0 };
@@ -362,7 +356,7 @@ export function summarizeMemberships(rows, nowMs = Date.now()) {
 
 export async function handleAdminPlusRenewals(request, env, url, sendEmail) {
   if (!env.ADMIN_TOKEN) return pj({ error: "Set the ADMIN_TOKEN Worker secret to view memberships." }, 503);
-  if (!adminAuthorized(request, env)) return pj({ error: "Admin key required" }, 401);
+  if (!(await adminAuthorized(request, env))) return pj({ error: "Admin key required" }, 401);
   if (request.method === "POST") {
     const body = await request.json().catch(() => ({}));
     if (body.action === "send_due") return pj({ results: await runPlusRenewalNotices(env, sendEmail) });
