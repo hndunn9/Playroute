@@ -374,9 +374,9 @@ keep reads proportional to traffic:
   Nov adds `season-harvest` on top of it (wheat sprig, gold leaves, honey `--harvest-*` tokens); Dec is
   `season-winter` (frost, snowbank, snowfall, a sleigh that flies across once per load, Santa hat, `--winter-*` tokens)
   with a decorative countdown chip (`#winterChip`, text only): "N sleeps till Santa" through the 23rd, "Santa comes
-  tonight!" on the 24th, "Happy holidays!" on the 25th (kept religion-neutral on purpose), then "Happy holidays" and no sleigh (`season-winter-after`).
-  Reduced motion hides the sleigh and freezes snow. No theme Jan–Aug. Preview `?season=fall|harvest|winter|off`.
-- **Holiday filter + nudge** (Dec 2026, public/index.html): Nov 15–Dec 31 (`isHolidaySeason`, `?season=winter` previews), a
+  tonight!" on the 24th, "Happy holidays!" on the 25th (kept religion-neutral on purpose). **Dec 26–31 is plain winter** (owner): `season-winter-after`, set in the head script, keeps the frost and snow and hides the sleigh, Santa hat and chip.
+  Reduced motion hides the sleigh and freezes snow. No theme Jan–Aug. Preview `?season=fall|harvest|winter|snow|off` (`snow` = plain winter).
+- **Holiday filter + nudge** (Dec 2026, public/index.html): Nov 15–Dec 25 (`isHolidaySeason`, `?season=winter` previews), a
   "Holiday" filter row ("🎅 Santa & holiday fun") appears when any event matches `isHolidayEvent` = `wantsSnow` plus
   `HOLIDAY_EXTRA_RE` (parades, light shows). `#holidayNudge` is an `.area-announce.holiday-nudge.has-snow` card (same card
   snow) above the feed, with twinkling lights across the top and a sleigh that glides once along a snowbank lane UNDER the
