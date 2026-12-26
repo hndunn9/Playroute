@@ -30,6 +30,7 @@ import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
 import { PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { digestPlusNoticeHtml, digestPlusNoticeText, handlePlusFeedback, handleAdminPlusFeedback, handlePlusStep, recordPlusStep } from "./plus-notice.js";
 import { adminGate } from "./admin-auth.js";
+import { runHolidayGuard, holidayReport, markHoliday } from "./holidays.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
 const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
@@ -8123,6 +8124,8 @@ const worker = {
     ctx.waitUntil(runSources(env, { cadence: "daily" }).then(() => emailPendingReviewIfAny(env)));
     // Past one-time events older than ARCHIVE_AFTER_DAYS move to events_archive.
     ctx.waitUntil(archivePastEvents(env).catch((err) => console.error("archive past events failed", err)));
+    // Hides listings not confirmed as running on a nearby holiday (src/holidays.js).
+    ctx.waitUntil(runHolidayGuard(env, mtDateStr()).catch((err) => console.error("holiday guard failed", err)));
     // Playroute Plus renewal notices (src/plus.js): 25-40 days before each
     // yearly renewal, plus a 7-day reminder. Only real memberships (and
     // PLUS_TEST_EMAILS) get them, so this sends nothing before launch.
@@ -8408,6 +8411,16 @@ const worker = {
       }
       if (url.pathname === "/api/add-pending" && request.method === "POST") {
         return await handleAddPending(request, env);
+      }
+      if (url.pathname === "/api/admin/holidays" && request.method === "GET") {
+        return json(await holidayReport(env, mtDateStr()));
+      }
+      if (url.pathname === "/api/admin/holidays/mark" && request.method === "POST") {
+        try {
+          return json(await markHoliday(env, mtDateStr(), await request.json().catch(() => ({}))));
+        } catch (err) {
+          return errorResponse(err, 400);
+        }
       }
       if (url.pathname === "/api/archive-status" && request.method === "GET") {
         return await handleArchiveStatus(env);
