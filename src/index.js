@@ -1,3 +1,4 @@
+import { buildNyeSection, nyeSectionHtml, nyeSectionText } from "./nye-section.js";
 import { parseEriekidsClub } from "./erie-kids-club.js";
 import { MNL_URL, parseMyNatureLab, storyTimeFlags } from "./my-nature-lab.js";
 import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SOURCE_RUNNERS, REJECT_REASONS, titleKey, looksCancelled, stripDateSuffix, verifiableLinkedEvent } from "./pipeline.js";
@@ -4793,7 +4794,10 @@ async function getWeekAheadEvents(env, asOf = new Date()) {
   const { results: allRows } = await env.DB.prepare("SELECT * FROM events").all();
   // Denver metro beta: the newsletter's readers are Boulder-area families, so
   // its week stays Boulder-area only until the owner decides otherwise.
-  const results = allRows.filter((r) => !DENVER_METRO_BETA_CITIES.has(r.city));
+  // One-off New Year's Eve section (null outside Dec 24-30, 2026). Its events are left
+  // out of the picks and day list below so nothing appears twice in one email.
+  const nye = buildNyeSection(allRows, mtCalendarDateStr(asOf));
+  const results = allRows.filter((r) => !DENVER_METRO_BETA_CITIES.has(r.city) && !(nye && nye.ids.has(Number(r.id))));
   const now = new Date();
   // The digest should cover "starting tomorrow," not "starting right now" --
   // sending Sunday's own remaining events in a Sunday digest is redundant
@@ -4960,7 +4964,7 @@ async function getWeekAheadEvents(env, asOf = new Date()) {
     `SELECT COUNT(*) AS n FROM link_clicks WHERE category NOT IN ('playground','hike','support')`
   ).first();
 
-  return { byDay, spotlight, firstAppearances, eventsDiscovered: statRow?.n || 0, weekLabel };
+  return { byDay, spotlight, firstAppearances, eventsDiscovered: statRow?.n || 0, weekLabel, nye };
 }
 
 // Category icons for the email -- same shapes as the app's blaze icon set
@@ -5136,6 +5140,7 @@ function buildDigestHtml(byDay, spotlight, eventsDiscovered, unsubscribeUrl, pic
     ${digestPlusNoticeHtml()}
 
     ${digestPicksHtml(picks)}
+    ${nyeSectionHtml(opts.nye)}
     ${spotlightHtml}
     <p style="padding:18px 24px 4px;margin:0;font-size:11px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;color:#3C5548;font-family:-apple-system,sans-serif;">This week, day by day</p>
     ${bodyContent}
@@ -5166,6 +5171,7 @@ function buildDigestText(byDay, spotlight, eventsDiscovered, picks = [], opts = 
   const lines = ["This week on Playroute", opts.intro || DIGEST_DEFAULT_INTRO, "", `Open Playroute: ${DIGEST_SITE_URL}/?src=newsletter`, ""];
   lines.push(...digestPlusNoticeText());
   lines.push(...digestPicksText(picks));
+  lines.push(...nyeSectionText(opts.nye));
 
   if (spotlight.length) {
     lines.push("DON'T MISS THESE");
@@ -5798,8 +5804,8 @@ async function renderNewsletterDraft(env, draft, variant = "A", { asOf, unsubscr
   const intro = (useB && draft.intro_b) || draft.intro || null;
   return {
     subject,
-    html: buildDigestHtml(week.byDay, spotlight, week.eventsDiscovered, unsubscribeUrl, picks, { intro }),
-    text: buildDigestText(week.byDay, spotlight, week.eventsDiscovered, picks, { intro }),
+    html: buildDigestHtml(week.byDay, spotlight, week.eventsDiscovered, unsubscribeUrl, picks, { intro, nye: week.nye }),
+    text: buildDigestText(week.byDay, spotlight, week.eventsDiscovered, picks, { intro, nye: week.nye }),
     week, spotlight, picks, intro
   };
 }
