@@ -29,13 +29,17 @@
     if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
   } catch (e) {}
   // Seasonal header: pumpkin fall Sep 1 – Oct 31, harvest & thanks Nov 1 – 30
-  // (harvest builds on the fall layout), winter (snow + Santa) Dec 1 – 31.
-  // Preview with ?season=fall | harvest | winter | off.
+  // (harvest builds on the fall layout), winter (snow + Santa) Dec 1 – 25,
+  // then plain winter (snow only, .season-winter-after) Dec 26 – 31.
+  // Preview with ?season=fall | harvest | winter | snow | off.
   try {
     var sp = new URLSearchParams(location.search).get('season');
     var mo = new Date().getMonth();
     var cl = document.documentElement.classList;
-    if (sp === 'winter' || (!sp && mo === 11)) cl.add('season-winter');
+    if (sp === 'winter' || sp === 'snow' || (!sp && mo === 11)) {
+      cl.add('season-winter');
+      if (sp === 'snow' || (!sp && new Date().getDate() > 25)) cl.add('season-winter-after');
+    }
     else if (sp === 'harvest' || (!sp && mo === 10)) { cl.add('season-fall'); cl.add('season-harvest'); }
     else if (sp === 'fall' || (!sp && mo >= 8 && mo <= 9)) cl.add('season-fall');
   } catch (e) {}
@@ -138,7 +142,7 @@
   --icon-rec:       #6E8B8A;
   /* Snowflake icon for holiday markets / winter events (Nov–Jan). */
   --icon-winter:       #4F7FA8;
-  /* Holiday nudge card (Nov 15 - Dec 31): bulbs, wire, sleigh, snowbank. On :root, not
+  /* Holiday nudge card (Nov 15 - Dec 25): bulbs, wire, sleigh, snowbank. On :root, not
      .season-winter, because the card starts in late November. */
   --holiday-red:        #A8332B;
   --holiday-bulb-red:   #E8463C;
@@ -681,7 +685,7 @@ main{
 .event-card.has-snow>*{position:relative;z-index:1;}
 @keyframes cardSnowFall{from{background-position:0 -120px}to{background-position:18px 0}}
 @media (prefers-reduced-motion:reduce){.event-card.has-snow::before,.event-card.has-snow::after,.holiday-nudge.has-snow::before,.holiday-nudge.has-snow::after{animation:none;}}
-/* Holiday nudge (Nov 15 - Dec 31): the area-announce card with the same card snow, a string
+/* Holiday nudge (Nov 15 - Dec 25): the area-announce card with the same card snow, a string
    of twinkling lights across the top, and a sleigh that glides once along a snowbank under
    the buttons (never across the text). Reduced motion: lights stay lit, no sleigh. */
 .holiday-nudge{display:block;overflow:hidden;padding:30px 44px 0 14px;}
@@ -1193,11 +1197,12 @@ footer{
 .winter-snowbank{position:absolute;left:0;right:0;bottom:-2px;width:100%;height:22px;}
 .winter-flake{position:absolute;top:0;opacity:0;animation:winterSnow linear infinite;}
 .winter-sleigh{position:absolute;left:0;top:8px;width:120px;opacity:0;animation:winterSleigh 7s ease-in-out .8s 1 both;}
-.season-winter-after .winter-sleigh{display:none;}
 .season-winter .winter-hat{display:block;position:absolute;top:-14px;right:-11px;width:28px;height:28px;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.45));}
 .season-winter .winter-chip{display:inline-flex;position:absolute;z-index:3;left:14px;top:84px;align-items:center;gap:4px;
   font:700 11.5px 'DM Sans',sans-serif;letter-spacing:.02em;padding:4px 10px;border-radius:999px;
   background:var(--winter-chip-bg);color:var(--on-fill);box-shadow:0 2px 8px rgba(0,0,0,0.35);}
+/* Dec 26 on: snow stays, Santa's sleigh, hat and countdown go. */
+.season-winter-after .winter-sleigh,.season-winter-after .winter-hat,.season-winter-after .winter-chip{display:none;}
 @keyframes winterSnow{
   0%{transform:translate(0,-12px);opacity:0}
   10%{opacity:.95}
@@ -1269,20 +1274,20 @@ footer{
     <h1 class="hero-wordmark">Playroute <span class="hero-beta">Beta</span><svg class="fall-pumpkin fall-only" viewBox="0 0 22 22" aria-hidden="true"><ellipse cx="7.5" cy="13" rx="4.5" ry="5.5" fill="#C2763A"/><ellipse cx="14.5" cy="13" rx="4.5" ry="5.5" fill="#C2763A"/><ellipse cx="11" cy="13" rx="4.2" ry="6" fill="#D08546"/><path d="M11 7.5 C11 5.5 11.5 3.8 13 2.8" stroke="#6B7A45" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg><svg class="fall-pumpkin harvest-wheat" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 21V6" stroke="#B8862F" stroke-width="1.5" stroke-linecap="round"/><g fill="#E0BA62"><ellipse cx="11" cy="4" rx="1.6" ry="2.6"/><ellipse cx="8.3" cy="8" rx="1.5" ry="2.5" transform="rotate(-30 8.3 8)"/><ellipse cx="13.7" cy="8" rx="1.5" ry="2.5" transform="rotate(30 13.7 8)"/><ellipse cx="8.3" cy="12" rx="1.5" ry="2.5" transform="rotate(-30 8.3 12)"/><ellipse cx="13.7" cy="12" rx="1.5" ry="2.5" transform="rotate(30 13.7 12)"/></g></svg><svg class="winter-only winter-hat" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 20C6 10 13 5 21 7c3 1 4 5 3 9" fill="#C8453B"/><rect x="1.5" y="18.5" width="20" height="5" rx="2.5" fill="#F6F1EA"/><circle cx="24" cy="17" r="3" fill="#F6F1EA"/></svg></h1>
     <span class="winter-only winter-chip" id="winterChip"></span>
     <script>
-      // Decorative December countdown (text only, not a link). After Christmas the
-      // sleigh stops and the chip says Happy holidays.
+      // Decorative December countdown (text only, not a link). From Dec 26 the
+      // head script's season-winter-after class hides it, with the sleigh and hat.
       (function(){
         try {
           var el = document.getElementById('winterChip');
           var now = new Date(), d = now.getDate();
           var forced = new URLSearchParams(location.search).get('season') === 'winter';
           if (now.getMonth() !== 11 && !forced) return;
-          if (now.getMonth() !== 11) d = 7; // preview outside December
+          if (now.getMonth() !== 11 || (forced && d > 25)) d = 7; // preview outside Dec 1-25
           var txt;
           if (d <= 23) { var n = 25 - d; txt = '\uD83C\uDF85 ' + n + ' sleeps till Santa'; }
           else if (d === 24) txt = '\uD83C\uDF85 Santa comes tonight!';
           else if (d === 25) txt = '\uD83C\uDF81 Happy holidays!';
-          else { txt = '\u2744 Happy holidays'; document.documentElement.classList.add('season-winter-after'); }
+          else return;
           el.textContent = txt;
         } catch (e) {}
       })();
@@ -1697,11 +1702,11 @@ function isHolidayEvent(ev){
   if (wantsSnow(ev)) return true;
   return [11,12,1].includes(iconMonth(ev)) && HOLIDAY_EXTRA_RE.test(ev.title || "");
 }
-// Nov 15 - Dec 31 (Santa visits start mid-November). ?season=winter previews it.
+// Nov 15 - Dec 25 (Santa visits start mid-November). ?season=winter previews it.
 function isHolidaySeason(){
   if (new URLSearchParams(location.search).get('season') === 'winter') return true;
   const now = new Date(), m = now.getMonth();
-  return m === 11 || (m === 10 && now.getDate() >= 15);
+  return (m === 11 && now.getDate() <= 25) || (m === 10 && now.getDate() >= 15);
 }
 function matchEventIcon(ev){
   const title = (ev.title||"").toLowerCase();
@@ -4040,7 +4045,7 @@ function init(){
 }
 function renderAll(){ init(); updateActiveCount(); renderHolidayNudge(); renderFeed(); renderPlaygrounds(); renderHikes(); }
 
-// Holiday nudge: a dismissible card above the feed (Nov 15 - Dec 31) pointing at the
+// Holiday nudge: a dismissible card above the feed (Nov 15 - Dec 25) pointing at the
 // Holiday filter, with the same drifting snow as holiday event cards. Hidden while the
 // filter is on or a search is running; "Not now"/close hides it for the rest of the year.
 const HOLIDAY_NUDGE_KEY = "pr_holidayNudgeDismissed_" + new Date().getFullYear();
