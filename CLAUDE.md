@@ -84,6 +84,18 @@ keep reads proportional to traffic:
   `events` column must be added to `events_archive` too, or the archive silently skips it
   (`archiveColumns` copies only shared columns). Admin > Pipeline > "Past events archive" shows counts and runs it.
 
+## Holiday checker (`src/holidays.js`, Dec 2026)
+- Owner: nothing should show on a public holiday unless it's confirmed twice. `holidaysFor(year)` computes federal + Colorado
+  holidays (Cabrini Day included), their observed days, and Easter, the day after Thanksgiving, Christmas Eve and New Year's Eve.
+- Checks live in D1 `holiday_checks` (one row per listing + holiday: `pass1`, `pass2`, `owner`, `hidden`). The "Playroute holiday
+  check" scheduled task (Claude, Mondays) fills the two passes on different days and never writes `events`.
+- The daily cron (`runHolidayGuard`) applies `decide()`: any "closed" hides; two "running" confirms; the owner's Running/Closed in
+  admin > Pipeline > Holiday checker overrules both. From 2 days before, recurring listings still unconfirmed are hidden on `major`
+  holidays (on smaller ones only category `library`). Dated events are flagged, never hidden without a "closed".
+- Hiding adds exactly `["date","date"]` to `excluded_ranges`, and only for rows the checker marked `hidden=1` is it ever removed.
+- Evidence must name the date or the holiday. A page that only shows regular weekly hours is `unknown`, not `running`.
+- No reads unless a holiday is within 21 days. Deliberate limit: a listing on a holiday the venue renamed or moved still needs a person.
+
 ## Event discovery (LLM)
 - **The paid `EventDiscoveryWorkflow` LLM step is switched off** (2026-12-16, API credits ran out). Code is kept;
   `DISCOVERY_WORKFLOW_ENABLED=1` (Worker var) turns it back on. `/api/run-discovery` returns 410 while it's off.
