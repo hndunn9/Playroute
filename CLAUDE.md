@@ -84,6 +84,18 @@ keep reads proportional to traffic:
   `events` column must be added to `events_archive` too, or the archive silently skips it
   (`archiveColumns` copies only shared columns). Admin > Pipeline > "Past events archive" shows counts and runs it.
 
+## Holiday checker (`src/holidays.js`, Dec 2026)
+- Owner: nothing should show on a public holiday unless it's confirmed twice. `holidaysFor(year)` computes federal + Colorado
+  holidays (Cabrini Day included), their observed days, and Easter, the day after Thanksgiving, Christmas Eve and New Year's Eve.
+- Checks live in D1 `holiday_checks` (one row per listing + holiday: `pass1`, `pass2`, `owner`, `hidden`). The "Playroute holiday
+  check" scheduled task (Claude, Mondays) fills the two passes on different days and never writes `events`.
+- The daily cron (`runHolidayGuard`) applies `decide()`: any "closed" hides; two "running" confirms; the owner's Running/Closed in
+  admin > Pipeline > Holiday checker overrules both. From 2 days before, recurring listings still unconfirmed are hidden on `major`
+  holidays (on smaller ones only category `library`). Dated events are flagged, never hidden without a "closed".
+- Hiding adds exactly `["date","date"]` to `excluded_ranges`, and only for rows the checker marked `hidden=1` is it ever removed.
+- Evidence must name the date or the holiday. A page that only shows regular weekly hours is `unknown`, not `running`.
+- No reads unless a holiday is within 21 days. Deliberate limit: a listing on a holiday the venue renamed or moved still needs a person.
+
 ## Event discovery (LLM)
 - **The paid `EventDiscoveryWorkflow` LLM step is switched off** (2026-12-16, API credits ran out). Code is kept;
   `DISCOVERY_WORKFLOW_ENABLED=1` (Worker var) turns it back on. `/api/run-discovery` returns 410 while it's off.
@@ -346,6 +358,8 @@ keep reads proportional to traffic:
   The agent submits via the `submit_draft` tool with `tool_choice: auto` + an instruction: Sonnet 5.5 returns 400 for a forced
   `tool_choice` (`tool`/`any`). Text parsing (`parseAgentReply`) is the fallback.
   Run `node src/newsletter-agent-eval.js` after changing the helpers.
+- **New Year's Eve section** (one-off, owner 2026-12-24, `src/nye-section.js`): hand-picked event ids shown above "Don't miss these" in issues built Dec 24–30, 2026 only.
+  Times and towns come from the live rows; those events are left out of the rest of that email. Copy the pattern for another themed issue, or delete it after.
 - **Newsletter offer slot** (the tan strip above the Ko-fi ask, `digestOfferHtml`/`digestOfferText` in src/index.js): shows the Little Grove PLAYROUTE code (10% off, owner 2026-12-05) through `DIGEST_LITTLE_GROVE.until` (2026-12-31, Mountain time), then falls back to the Best Day Ever Kids affiliate line by itself. It is built at send time, so it is not stored in `newsletter_drafts`; a template change must be merged before Sunday's send.
 - **Weekly email card** (Dec 2026, `buildNlNudge` in public/index.html): a card under the first day's events with the
   email field already open ("Plan your week in 2 minutes" / "Send me Sunday"). Caps unchanged (once per visit, 4+ days
@@ -372,9 +386,9 @@ keep reads proportional to traffic:
   Nov adds `season-harvest` on top of it (wheat sprig, gold leaves, honey `--harvest-*` tokens); Dec is
   `season-winter` (frost, snowbank, snowfall, a sleigh that flies across once per load, Santa hat, `--winter-*` tokens)
   with a decorative countdown chip (`#winterChip`, text only): "N sleeps till Santa" through the 23rd, "Santa comes
-  tonight!" on the 24th, "Happy holidays!" on the 25th (kept religion-neutral on purpose), then "Happy holidays" and no sleigh (`season-winter-after`).
-  Reduced motion hides the sleigh and freezes snow. No theme Jan–Aug. Preview `?season=fall|harvest|winter|off`.
-- **Holiday filter + nudge** (Dec 2026, public/index.html): Nov 15–Dec 31 (`isHolidaySeason`, `?season=winter` previews), a
+  tonight!" on the 24th, "Happy holidays!" on the 25th (kept religion-neutral on purpose). **Dec 26–31 is plain winter** (owner): `season-winter-after`, set in the head script, keeps the frost and snow and hides the sleigh, Santa hat and chip.
+  Reduced motion hides the sleigh and freezes snow. No theme Jan–Aug. Preview `?season=fall|harvest|winter|snow|off` (`snow` = plain winter).
+- **Holiday filter + nudge** (Dec 2026, public/index.html): Nov 15–Dec 25 (`isHolidaySeason`, `?season=winter` previews), a
   "Holiday" filter row ("🎅 Santa & holiday fun") appears when any event matches `isHolidayEvent` = `wantsSnow` plus
   `HOLIDAY_EXTRA_RE` (parades, light shows). `#holidayNudge` is an `.area-announce.holiday-nudge.has-snow` card (same card
   snow) above the feed, with twinkling lights across the top and a sleigh that glides once along a snowbank lane UNDER the

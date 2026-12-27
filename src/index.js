@@ -1,3 +1,4 @@
+import { buildNyeSection, nyeSectionHtml, nyeSectionText } from "./nye-section.js";
 import { parseEriekidsClub } from "./erie-kids-club.js";
 import { MNL_URL, parseMyNatureLab, storyTimeFlags } from "./my-nature-lab.js";
 import { validateCandidate, buildStableDedupKey, ingestCandidate, runSources, SOURCE_RUNNERS, REJECT_REASONS, titleKey, looksCancelled, stripDateSuffix, verifiableLinkedEvent } from "./pipeline.js";
@@ -29,6 +30,7 @@ import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
 import { PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { digestPlusNoticeHtml, digestPlusNoticeText, handlePlusFeedback, handleAdminPlusFeedback, handlePlusStep, recordPlusStep } from "./plus-notice.js";
 import { adminGate } from "./admin-auth.js";
+import { runHolidayGuard, holidayReport, markHoliday } from "./holidays.js";
 import { nextSendDate, mtDateStr, isThursdayMT, variantFor, summarizeResults, validateAgentDraft, buildAgentPrompt, parseAgentReply, verifyResendWebhook, RESEND_EVENT_TYPES } from "./newsletter-agent.js";
 
 const DAY_INDEX = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
@@ -4793,7 +4795,10 @@ async function getWeekAheadEvents(env, asOf = new Date()) {
   const { results: allRows } = await env.DB.prepare("SELECT * FROM events").all();
   // Denver metro beta: the newsletter's readers are Boulder-area families, so
   // its week stays Boulder-area only until the owner decides otherwise.
-  const results = allRows.filter((r) => !DENVER_METRO_BETA_CITIES.has(r.city));
+  // One-off New Year's Eve section (null outside Dec 24-30, 2026). Its events are left
+  // out of the picks and day list below so nothing appears twice in one email.
+  const nye = buildNyeSection(allRows, mtCalendarDateStr(asOf));
+  const results = allRows.filter((r) => !DENVER_METRO_BETA_CITIES.has(r.city) && !(nye && nye.ids.has(Number(r.id))));
   const now = new Date();
   // The digest should cover "starting tomorrow," not "starting right now" --
   // sending Sunday's own remaining events in a Sunday digest is redundant
@@ -4960,7 +4965,7 @@ async function getWeekAheadEvents(env, asOf = new Date()) {
     `SELECT COUNT(*) AS n FROM link_clicks WHERE category NOT IN ('playground','hike','support')`
   ).first();
 
-  return { byDay, spotlight, firstAppearances, eventsDiscovered: statRow?.n || 0, weekLabel };
+  return { byDay, spotlight, firstAppearances, eventsDiscovered: statRow?.n || 0, weekLabel, nye };
 }
 
 // Category icons for the email -- same shapes as the app's blaze icon set
@@ -5136,6 +5141,7 @@ function buildDigestHtml(byDay, spotlight, eventsDiscovered, unsubscribeUrl, pic
     ${digestPlusNoticeHtml()}
 
     ${digestPicksHtml(picks)}
+    ${nyeSectionHtml(opts.nye)}
     ${spotlightHtml}
     <p style="padding:18px 24px 4px;margin:0;font-size:11px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;color:#3C5548;font-family:-apple-system,sans-serif;">This week, day by day</p>
     ${bodyContent}
@@ -5166,6 +5172,7 @@ function buildDigestText(byDay, spotlight, eventsDiscovered, picks = [], opts = 
   const lines = ["This week on Playroute", opts.intro || DIGEST_DEFAULT_INTRO, "", `Open Playroute: ${DIGEST_SITE_URL}/?src=newsletter`, ""];
   lines.push(...digestPlusNoticeText());
   lines.push(...digestPicksText(picks));
+  lines.push(...nyeSectionText(opts.nye));
 
   if (spotlight.length) {
     lines.push("DON'T MISS THESE");
@@ -5798,8 +5805,8 @@ async function renderNewsletterDraft(env, draft, variant = "A", { asOf, unsubscr
   const intro = (useB && draft.intro_b) || draft.intro || null;
   return {
     subject,
-    html: buildDigestHtml(week.byDay, spotlight, week.eventsDiscovered, unsubscribeUrl, picks, { intro }),
-    text: buildDigestText(week.byDay, spotlight, week.eventsDiscovered, picks, { intro }),
+    html: buildDigestHtml(week.byDay, spotlight, week.eventsDiscovered, unsubscribeUrl, picks, { intro, nye: week.nye }),
+    text: buildDigestText(week.byDay, spotlight, week.eventsDiscovered, picks, { intro, nye: week.nye }),
     week, spotlight, picks, intro
   };
 }
@@ -8117,6 +8124,8 @@ const worker = {
     ctx.waitUntil(runSources(env, { cadence: "daily" }).then(() => emailPendingReviewIfAny(env)));
     // Past one-time events older than ARCHIVE_AFTER_DAYS move to events_archive.
     ctx.waitUntil(archivePastEvents(env).catch((err) => console.error("archive past events failed", err)));
+    // Hides listings not confirmed as running on a nearby holiday (src/holidays.js).
+    ctx.waitUntil(runHolidayGuard(env, mtDateStr()).catch((err) => console.error("holiday guard failed", err)));
     // Playroute Plus renewal notices (src/plus.js): 25-40 days before each
     // yearly renewal, plus a 7-day reminder. Only real memberships (and
     // PLUS_TEST_EMAILS) get them, so this sends nothing before launch.
@@ -8402,6 +8411,16 @@ const worker = {
       }
       if (url.pathname === "/api/add-pending" && request.method === "POST") {
         return await handleAddPending(request, env);
+      }
+      if (url.pathname === "/api/admin/holidays" && request.method === "GET") {
+        return json(await holidayReport(env, mtDateStr()));
+      }
+      if (url.pathname === "/api/admin/holidays/mark" && request.method === "POST") {
+        try {
+          return json(await markHoliday(env, mtDateStr(), await request.json().catch(() => ({}))));
+        } catch (err) {
+          return errorResponse(err, 400);
+        }
       }
       if (url.pathname === "/api/archive-status" && request.method === "GET") {
         return await handleArchiveStatus(env);

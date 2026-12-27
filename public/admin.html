@@ -458,6 +458,12 @@
     <button class="secondary" onclick="loadWeeklyDiscovery()">Refresh</button>
     <div id="weeklyDiscoveryOutput" style="margin-top:12px;"></div>
   </div>
+  <div class="card" id="holidayCard">
+    <h2>📅 Holiday checker</h2>
+    <p>Every listing on a public holiday gets checked twice against the venue. Two days before, regular weekly listings that aren't confirmed are hidden for that day only (on smaller holidays, just the library ones). One-time events are flagged here but never hidden unless the venue says closed.</p>
+    <button class="secondary" onclick="loadHolidays()">Refresh</button>
+    <div id="holidayOutput" style="margin-top:12px;"></div>
+  </div>
   <div class="card">
     <h2>🗄️ Past events archive</h2>
     <p>One-time events more than 30 days past move out of the live table into an archive every morning. Families never see past events either way; the archive keeps every row for history and old share links, and it makes the app's event loads read less.</p>
@@ -1767,6 +1773,49 @@ async function addEventSubmit(force){
     out.className = 'result show err'; out.textContent = 'Error: ' + err.message;
   }
 }
+// Holiday checker card (src/holidays.js). Loads on view open and on Refresh.
+const HOLIDAY_STATE = { needs_check:'Needs a check', unconfirmed:'Not confirmed', closed:'Closed', confirmed:'Confirmed' };
+function holidayDay(d){ return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric', year:'numeric', timeZone:'UTC'}); }
+async function loadHolidays(){
+  const out = document.getElementById('holidayOutput');
+  if(!out) return;
+  out.innerHTML = '<div class="pending-empty">Loading…</div>';
+  try{
+    const res = await fetch('/api/admin/holidays');
+    const r = await res.json();
+    if(!res.ok) throw new Error(r.error || res.status);
+    const order = ['needs_check','unconfirmed','closed','confirmed'];
+    const link = (u, label) => /^https?:\/\//i.test(u || '') ? ` <a href="${escapeHtml(u)}" target="_blank" rel="noopener">${label}</a>` : '';
+    const row = (h, i) => `<div style="padding:10px 0;border-bottom:1px solid rgba(0,0,0,.08);">
+      <strong>${escapeHtml(i.title)}</strong> · ${escapeHtml(i.time || '')}${i.hidden ? ' · <strong>Hidden that day</strong>' : ''}
+      <div class="fine">${escapeHtml(i.source)}, ${escapeHtml(i.city)}. ${escapeHtml(i.reason)}.${link(i.url, 'Venue page')}</div>
+      ${i.checks.map((c, n) => `<div class="fine">Check ${n + 1}: ${escapeHtml(c.result)}${c.note ? ' – ' + escapeHtml(c.note) : ''}${link(c.url, 'Source')}</div>`).join('')}
+      <div style="display:flex;gap:6px;margin-top:6px;">
+        <button class="btn-sm" onclick="markHoliday(${Number(i.id)},'${h.date}','running',this)">Running</button>
+        <button class="btn-sm ghost" onclick="markHoliday(${Number(i.id)},'${h.date}','closed',this)">Closed</button>
+        ${i.owner ? `<button class="btn-sm ghost" onclick="markHoliday(${Number(i.id)},'${h.date}','clear',this)">Undo my answer</button>` : ''}
+      </div></div>`;
+    out.innerHTML = (r.holidays.length ? r.holidays.map(h => {
+      const inState = s => h.items.filter(i => i.state === s);
+      const left = h.days_left === 0 ? 'today' : `in ${h.days_left} day${h.days_left === 1 ? '' : 's'}`;
+      const counts = order.filter(s => inState(s).length).map(s => `${inState(s).length} ${HOLIDAY_STATE[s].toLowerCase()}`).join(', ');
+      return `<details${h.days_left <= 7 ? ' open' : ''} style="margin-bottom:12px;"><summary><strong>${escapeHtml(h.name)}</strong> · ${holidayDay(h.date)} (${left}) · ${counts || 'no listings'}</summary>
+        ${order.map(s => inState(s).length ? `<p class="eyebrow" style="margin-top:12px;">${HOLIDAY_STATE[s]}</p>${inState(s).map(i => row(h, i)).join('')}` : '').join('')}</details>`;
+    }).join('') : '<div class="pending-empty">No public holiday in the next three weeks.</div>')
+      + `<details><summary>Coming holidays</summary>${r.calendar.map(h => `<div class="breakdown-row"><span>${escapeHtml(h.name)}</span><strong>${holidayDay(h.date)}</strong></div>`).join('')}</details>`;
+  }catch(err){
+    out.innerHTML = `<div class="result show err">Error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+async function markHoliday(id, date, status, btn){
+  btn.disabled = true;
+  try{
+    const res = await fetch('/api/admin/holidays/mark', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({event_id:id, date, status})});
+    const j = await res.json();
+    if(!res.ok) throw new Error(j.error || res.status);
+    loadHolidays();
+  }catch(err){ btn.disabled = false; alert(err.message); }
+}
 async function loadArchiveStatus(){
   const out = document.getElementById('archiveOutput');
   if(!out) return;
@@ -2163,7 +2212,7 @@ const viewLoaded = {};
 // minutes server-side; Today's Refresh button bypasses that cache.
 const VIEW_LOADERS = {
   review: () => { loadPendingEvents(); loadReviewFeedback(); renderAddEventForm(); },
-  pipeline: () => { loadSources(); loadFreshness(); loadWeeklyDiscovery(); loadArchiveStatus(); },
+  pipeline: () => { loadSources(); loadFreshness(); loadWeeklyDiscovery(); loadHolidays(); loadArchiveStatus(); },
   growth: () => { renderPlusFaq(); loadPlusFeedback(); loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
   experiments: () => loadRecExperiment(),
   content: () => loadPlaygroundsForPhoto(),
