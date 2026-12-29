@@ -339,8 +339,10 @@ keep reads proportional to traffic:
   is "likely" (red, one-tap reject as duplicate), another time is "check" (amber). One batched query per load.
 - Weekly stats are week-to-date (the visitor-hash salt rotates Monday midnight MT),
   so `/api/stats` compares against the same elapsed time last week, not the full week.
-- Recommended-section A/B test: 50/50 random split. Read at **80% confidence**
-  (p < 0.20) with 80% power. These are directional reads.
+- A/B tests are 50/50 random splits, read at **80% confidence** (p < 0.20) with 80% power. These are directional reads.
+- **"Recommended for you" is off for everyone** (test ended 2026-12-28, not significant; results under README "Past tests").
+  `RECOMMENDED_TEST_WINNER` in public/index.html is `"control"`, so nobody is assigned or logged. `?ff_recommended=1` still previews it.
+  Its admin card, endpoints and D1 `experiment_sessions` are kept as history.
 - **Time-led event cards** are the only card layout (shipped to 100% 2026-12-01; the Oct 2026 A/B test is retired, results under README "Past tests"). `?ff_cards=control` still previews the old layout. The card test's beacons, `/api/card-experiment` and its admin card were removed; D1 `card_experiment_sessions` is kept as history and nothing writes to it.
 - **Newsletter day picks** follow `src/digest-rules.js`: same title + venue on one day merges into one
   entry with all times; one entry per venue per day; each series once per week (later days become
