@@ -3787,14 +3787,11 @@ function buildPicksSection(){
   return section;
 }
 
-const FEATURE_RECOMMENDED_ENABLED = false;
-
-// ── A/B EXPERIMENT (2026-09) ── each browser is assigned once, 50/50, to
-// "treatment" (Recommended for you is on) or "control" (never shown), and
-// keeps that arm on later visits. A session = one visit (per tab). Arm +
-// session ride along on the pageview and every click beacon; results are
-// on the admin page ("Recommended for you A/B test"). Set
-// FEATURE_RECOMMENDED_ENABLED = true to end the test and show it to all.
+// ── "RECOMMENDED FOR YOU" A/B TEST ── ended 2026-12-28: no significant
+// difference, so the section is off for everyone (see README "Past tests").
+// Nobody is assigned or logged while a winner is set. "treatment" would show
+// the section to all; null would restart the test (old arms are remembered).
+const RECOMMENDED_TEST_WINNER = "control";
 // ?ff_recommended=1 / =0 force it on/off for previewing (NOT logged since 2026-10-17; before that they were logged
 // under your real arm, which skewed results).
 const EXP_ARM_KEY = "playroute-exp-recommended";
@@ -3810,11 +3807,11 @@ function getExpSessionId(){
   return _expSessionId;
 }
 function expPayload(){
-  if(FEATURE_RECOMMENDED_ENABLED || isPreviewing('ff_recommended')) return {}; // test over or preview: don't log
+  if(!isExperimentRunning('recommended') || isPreviewing('ff_recommended')) return {}; // test over or preview: don't log
   return { experimentArm: getExpArm(), experimentSessionId: getExpSessionId() };
 }
 function sendExpExposureOnce(){
-  if(_expExposureSent || FEATURE_RECOMMENDED_ENABLED) return;
+  if(_expExposureSent || !isExperimentRunning('recommended')) return;
   _expExposureSent = true;
   try{
     fetch(`${API_BASE}/api/experiment-exposure`,{method:"POST",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify(expPayload())}).catch(()=>{});
@@ -3835,7 +3832,7 @@ const PICKCARD_TEST_WINNER = null;
 // changes are needed per test. First-party D1 results (admin > Tests) still
 // need their own handler/table per test for now.
 const EXPERIMENTS = {
-  recommended: {key: EXP_ARM_KEY, arms: ["treatment","control"], winner: FEATURE_RECOMMENDED_ENABLED ? "treatment" : null},
+  recommended: {key: EXP_ARM_KEY, arms: ["treatment","control"], winner: RECOMMENDED_TEST_WINNER},
   // Pick card format. Not running until Picks launch: with the flag off
   // the winner is pinned to "standard", so nobody is assigned or logged.
   // To end it after launch, set PICKCARD_TEST_WINNER to "standard" or "visual".
@@ -3878,7 +3875,7 @@ function isRecommendedFeatureOn(){
     if(ff==='1') return true;
     if(ff==='0') return false;
   }catch(e){}
-  return FEATURE_RECOMMENDED_ENABLED || getExpArm()==="treatment";
+  return variantFor('recommended')==="treatment";
 }
 
 // Don't show anything until there's real signal -- an empty or
@@ -3984,7 +3981,7 @@ function submitRecommendedFeedback(vote){
   if(row) row.innerHTML = `<span>Thanks for the feedback! 🙏</span>`;
   try{ localStorage.setItem(RECOMMENDED_FEEDBACK_GIVEN_KEY, "true"); }catch(e){}
   try{
-    fetch(`${API_BASE}/api/recommended-feedback`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({vote, experimentArm:getExpArm(), experimentSessionId:getExpSessionId()}),keepalive:true}).catch(()=>{});
+    fetch(`${API_BASE}/api/recommended-feedback`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({vote, ...expPayload()}),keepalive:true}).catch(()=>{});
   }catch(e){}
 }
 

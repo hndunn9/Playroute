@@ -138,3 +138,4 @@ Finished A/B tests, kept out of admin > Tests. Raw data stays in D1.
 | Test | Ran | Result | Decision |
 |---|---|---|---|
 | Time-led event cards (`timeled` vs `control`) | 2026-10-16 to 2026-12-01 | Sessions with a source click: control 256/1,493 (17.1%), timeled 270/1,680 (16.1%), not significant (p ~0.4). Sessions that expanded a card: 30.7% vs 31.4%. Data in D1 `card_experiment_sessions`. | Shipped time-led to 100% (owner's call) |
+| Recommended for you strip (`treatment` vs `control`) | 2026-09 to 2026-12-28 | Sessions with any event click: control 1,451/3,795 (38.2%), treatment 1,205/3,236 (37.2%), p ~0.39. Sessions with a source click: 15.8% vs 14.7%, p ~0.24. Neither significant at 80% confidence. Data in D1 `experiment_sessions`. | Off for everyone (owner's call) |
