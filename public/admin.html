@@ -744,6 +744,7 @@ function weeklyDiscoveryTag(item){
   if(k.startsWith('duet:raising_parents:')) return ' <span class="ab-sig" style="color:#245E7A;">🤖 Weekly Raising Parents check (Claude)</span>';
   if(k.startsWith('duet:little_grove:')) return ' <span class="ab-sig" style="color:#245E7A;">🤖 Weekly Little Grove check (Claude)</span>';
   if(k.startsWith('duet:louisville_community_yoga:')) return ' <span class="ab-sig" style="color:#245E7A;">🤖 Weekly Louisville Community Yoga check (Claude)</span>';
+  if(k.startsWith('duet:wee_folk:')) return ' <span class="ab-sig" style="color:#245E7A;">🤖 Monthly Wee Folk camps check (Claude)</span>';
   return k.startsWith('llm_discovery_weekly:')
     ? ' <span class="ab-sig" style="color:#245E7A;">🤖 Weekly discovery (Claude)</span>' : '';
 }
@@ -2038,7 +2039,9 @@ async function loadSources(){
     const res = await fetch('/api/sources');
     const sources = await res.json();
     const auto = sources.filter(s => s.mode === 'auto').sort((a,b) => (a.cadence||'').localeCompare(b.cadence||''));
-    const manual = sources.filter(s => s.mode !== 'auto').sort((a,b) => (a.city||'').localeCompare(b.city||''));
+    // Read by Claude Duet scheduled tasks (no Worker runner, so no Run button).
+    const duet = sources.filter(s => s.mode !== 'auto' && s.method === 'claude_duet' && s.enabled !== 0).sort((a,b) => (a.platform||'').localeCompare(b.platform||''));
+    const manual = sources.filter(s => s.mode !== 'auto' && !(s.method === 'claude_duet' && s.enabled !== 0)).sort((a,b) => (a.city||'').localeCompare(b.city||''));
 
     const autoRows = auto.map(s => {
       const status = !s.last_run_at ? 'never run'
@@ -2058,6 +2061,20 @@ async function loadSources(){
       </div>`;
     }).join('') || '<div class="breakdown-row">None</div>';
 
+    const duetRows = duet.map(s => {
+      const status = !s.last_run_at ? 'not run yet'
+        : `${s.last_run_status === 'error' ? '❌' : '✅'} ${new Date(s.last_run_at.replace(' ', 'T') + 'Z').toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'})}${s.last_run_status === 'ok' && s.last_found != null ? ` · ${s.last_found} found` : ''}`;
+      const err = s.last_run_status === 'error' && s.last_error
+        ? `<div class="src-err">${escapeHtml(String(s.last_error).slice(0, 160))}</div>` : '';
+      return `
+      <div class="src-row">
+        <div class="src-name">${escapeHtml(s.city)} — ${escapeHtml(s.platform)}</div>
+        <div class="src-sub">${escapeHtml(s.cadence || '')} · Claude scheduled task</div>
+        ${err}
+        <div class="src-foot"><span class="src-status${s.last_run_status==='error'?' err':''}">${status}</span></div>
+      </div>`;
+    }).join('') || '<div class="breakdown-row">None</div>';
+
     const manualRows = manual.map(s => `
       <div class="breakdown-row"><span>${escapeHtml(s.city)} — ${escapeHtml(s.platform)}</span></div>`).join('') || '<div class="breakdown-row">None</div>';
 
@@ -2065,6 +2082,10 @@ async function loadSources(){
       <div class="breakdown">
         <strong>🤖 Automated (${auto.length})</strong>
         ${autoRows}
+      </div>
+      <div class="breakdown" style="margin-top:14px;">
+        <strong>🧑‍💻 Run by Claude (${duet.length})</strong>
+        ${duetRows}
       </div>
       <div class="breakdown" style="margin-top:14px;">
         <strong>✋ Manual-only (${manual.length})</strong>
@@ -2192,7 +2213,7 @@ async function loadFreshness(){
     const html = Object.keys(groups).sort().map(city=>{
       const rows = groups[city].sort((a,b)=>rank[a.status]-rank[b.status]).map(s=>`
         <div class="fresh-row"><span class="fresh-dot ${s.status}"></span>
-          <span class="fresh-name">${escapeHtml(s.platform)} <span class="fresh-mode">${s.mode==='auto'?'auto':'manual'}</span></span>
+          <span class="fresh-name">${escapeHtml(s.platform)} <span class="fresh-mode">${s.method==='claude_duet'?'Claude':s.mode==='auto'?'auto':'manual'}</span></span>
           <span class="fresh-meta">${escapeHtml(s.detail)}${s.mode!=='auto'?` · ${s.upcoming} in next 60d`:''}</span></div>`).join('');
       return `<div class="fresh-group">${escapeHtml(city)}</div>${rows}`;
     }).join('');

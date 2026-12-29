@@ -9,6 +9,7 @@ import { normalizePendingEdit, findDuplicateHints, duplicateScope, archiveColumn
 // point) exports -- a class sitting in discovery-workflow.js alone,
 // without this re-export, would be invisible to the platform.
 export { EventDiscoveryWorkflow } from "./discovery-workflow.js";
+import { isDuetSource, duetSourceStatus } from "./source-status.js";
 import { discoveryWorkflowEnabled } from "./discovery-workflow.js";
 import { WEEKLY_DISCOVERY_KEY, WEEKLY_DISCOVERY_JOB, WEEKLY_DISCOVERY_GUARD_TRIGGER, summarizeDiscoveryRun, auditDiscoveryRun } from "./discovery-rules.js";
 import { SCRAPE_HORIZON_DAYS, scrapeWindow, inScrapeWindow, occurrenceWithinDays } from "./scrape-horizon.js";
@@ -3455,6 +3456,7 @@ const MANUAL_SOURCE_KEYWORDS = {
 async function handleSourceFreshness(env) {
   const { results: src } = await env.DB.prepare(
     `SELECT s.id, s.city, s.platform, s.mode, s.last_run_at, s.last_run_status, s.source_key, s.method, s.adapter_type, s.cadence,
+            s.last_found,
             COUNT(e.id) AS total,
             SUM(CASE WHEN e.event_date >= date('now') AND e.event_date <= date('now', '+${FRESHNESS_WINDOW_DAYS} days') THEN 1 ELSE 0 END) AS upcoming,
             MAX(e.created_at) AS last_added,
@@ -3496,7 +3498,10 @@ async function handleSourceFreshness(env) {
   } catch { /* events_archive not created yet */ }
   const sources = src.map((r) => {
     let status, detail;
-    if (r.mode === "auto") {
+    if (isDuetSource(r)) {
+      // Read by a Claude Duet scheduled task: judge by its last run vs cadence.
+      ({ status, detail } = duetSourceStatus(r, ageDays(r.last_run_at)));
+    } else if (r.mode === "auto") {
       const d = ageDays(r.last_run_at);
       if (r.last_run_status === "error" || r.last_run_status === "partial_error") { status = "error"; detail = `last run failed${d !== null ? ` ${d}d ago` : ""}`; }
       else if (d === null) { status = "stale"; detail = "never run"; }
