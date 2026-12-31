@@ -28,7 +28,7 @@ import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, share
 import { renderCardPng } from "./og-render.js";
 import { DAY_PAGE_HORIZON, pickDayPage, eventsBetween, rollNotice, dayParts, countByCity } from "./day-pages.js";
 import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
-import { PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
+import { handleAdminPlusCheckouts, PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { digestPlusNoticeHtml, digestPlusNoticeText, handlePlusFeedback, handleAdminPlusFeedback, handlePlusStep, recordPlusStep } from "./plus-notice.js";
 import { adminGate } from "./admin-auth.js";
 import { runHolidayGuard, holidayReport, markHoliday } from "./holidays.js";
@@ -8197,6 +8197,7 @@ const worker = {
       if (url.pathname === "/api/plus/step" && request.method === "POST") return await handlePlusStep(request, env);
       if (url.pathname === "/api/plus/feedback" && request.method === "POST") return await handlePlusFeedback(request, env, url);
       if (url.pathname === "/api/admin/plus/feedback") return await handleAdminPlusFeedback(env);
+      if (url.pathname === "/api/admin/plus/checkouts") return await handleAdminPlusCheckouts(request, env, url);
       if (url.pathname === "/api/admin/plus/renewals") return await handleAdminPlusRenewals(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/playgrounds") return await handlePlaygrounds(env, url);
       if (url.pathname === "/api/hikes") return await handleHikes(env, url);
