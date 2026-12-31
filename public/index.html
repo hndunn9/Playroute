@@ -3070,7 +3070,7 @@ function recordAffinity(meta){
      ?ff_plus=plus  the member view (no sign-in)
      ?ff_plus=1     the real flow: email code, test checkout (no charge), member view
    With the flag off and no param, nothing extra is fetched. */
-const FEATURE_PLUS_ENABLED = false;
+const FEATURE_PLUS_ENABLED = true;
 const PLUS_FREE_DAYS = 1; // days past today that stay free; keep in sync with src/plus.js
 let plusState = null;   // /api/plus/me payload once known
 let plusLocked = null;  // {count, from} from /api/events headers (non-members)
