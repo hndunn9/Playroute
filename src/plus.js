@@ -423,6 +423,53 @@ export function summarizeMemberships(rows, nowMs = Date.now()) {
   return s;
 }
 
+// Everyone who was sent to Stripe's checkout page, one row per person, newest first.
+// "left" = didn't pay and the page is over an hour old (or closed): an abandoned checkout.
+export const CHECKOUT_LEFT_AFTER_MIN = 60;
+export function summarizeCheckouts(sessions, { emails = {}, tester = () => false, now = Date.now() } = {}) {
+  const people = new Map();
+  for (const cs of [...sessions].sort((a, b) => a.created - b.created)) {
+    // Ko-fi shares this Stripe account; only Playroute's checkouts return to plus=welcome.
+    if (cs.mode !== "subscription" || !String(cs.success_url || "").includes("plus=welcome")) continue;
+    const customer = typeof cs.customer === "string" ? cs.customer : cs.customer?.id;
+    const email = normalizeEmail(cs.customer_details?.email || cs.customer_email || emails[customer]) || null;
+    const key = email || customer || cs.id;
+    const p = people.get(key) || { email, tries: 0, first_at: cs.created, paid: false };
+    p.tries++;
+    p.last_at = cs.created;
+    p.paid = p.paid || (cs.status === "complete" && cs.payment_status !== "unpaid");
+    p.open = cs.status === "open" && now / 1000 - cs.created < CHECKOUT_LEFT_AFTER_MIN * 60;
+    p.test = !cs.livemode || tester(email);
+    people.set(key, p);
+  }
+  const rows = [...people.values()].map(({ paid, open, ...p }) => ({ ...p, state: paid ? "paid" : open ? "open" : "left" }))
+    .sort((a, b) => b.last_at - a.last_at);
+  const real = rows.filter((r) => !r.test), n = (s) => real.filter((r) => r.state === s).length;
+  return { summary: { started: real.length, paid: n("paid"), left: n("left"), open: n("open"), tests: rows.length - real.length }, rows };
+}
+
+// Read straight from Stripe, which keeps every checkout and how it ended, so
+// nothing depends on the visitor's browser reporting back. Shows emails.
+export async function handleAdminPlusCheckouts(request, env, url) {
+  if (!env.ADMIN_TOKEN) return pj({ error: "Set the ADMIN_TOKEN Worker secret to view checkouts." }, 503);
+  if (!(await adminAuthorized(request, env))) return pj({ error: "Admin key required" }, 401);
+  if (!env.STRIPE_SECRET_KEY) return pj({ error: "STRIPE_SECRET_KEY isn't set in Cloudflare." }, 503);
+  const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 30, 1), 365);
+  const since = Math.floor(Date.now() / 1000) - days * 86400;
+  const sessions = [];
+  let more = true;
+  try {
+    for (let page = 0; more && page < 5; page++) {
+      const r = await stripeApi(env, "checkout/sessions", { limit: 100, created: { gte: since }, ...(page ? { starting_after: sessions.at(-1).id } : {}) }, { method: "GET" });
+      sessions.push(...(r.data || []));
+      more = !!r.has_more && !!r.data?.length;
+    }
+  } catch (err) { return pj({ error: err.message }, 502); }
+  const { results } = await env.DB.prepare(`SELECT email, stripe_customer_id AS c FROM plus_users WHERE stripe_customer_id IS NOT NULL`).all();
+  const emails = Object.fromEntries(results.map((r) => [r.c, r.email]));
+  return pj({ days, truncated: more, ...summarizeCheckouts(sessions, { emails, tester: (e) => isTester(env, e) }) });
+}
+
 export async function handleAdminPlusRenewals(request, env, url, sendEmail) {
   if (!env.ADMIN_TOKEN) return pj({ error: "Set the ADMIN_TOKEN Worker secret to view memberships." }, 503);
   if (!(await adminAuthorized(request, env))) return pj({ error: "Admin key required" }, 401);

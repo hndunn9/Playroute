@@ -484,6 +484,15 @@
     <input id="plusFaqSearch" type="search" placeholder="Search, e.g. refund or code" aria-label="Search the FAQ" oninput="renderPlusFaq()" style="width:100%;box-sizing:border-box;padding:10px 12px;font-size:16px;margin-bottom:8px;">
     <div id="plusFaqList"></div>
   </div>
+  <div class="card" id="plusCheckoutsCard">
+    <h2>🛒 Plus checkouts</h2>
+    <p>Everyone who reached the Stripe payment page, and whether they paid. "Left without paying" means an hour passed or the page closed.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+      <button class="btn-sm ghost" onclick="loadPlusCheckouts()">Refresh</button>
+      <label style="font-size:13px;align-self:center;">Show last <select id="plusCheckoutDays" onchange="loadPlusCheckouts()"><option value="7">7</option><option value="30" selected>30</option><option value="90">90</option><option value="365">365</option></select> days</label>
+    </div>
+    <div id="plusCheckoutsOutput"><div class="pending-empty">Open this view to load.</div></div>
+  </div>
   <div class="card" id="plusFeedbackCard">
     <h2>🧪 Plus rollout and feedback</h2>
     <div id="plusPilotOutput"></div>
@@ -1399,6 +1408,30 @@ async function loadPlusFeedback(){
     });
   }catch(e){ box.textContent = "Couldn't load feedback: "+e.message; }
 }
+// ── Plus checkouts (src/plus.js handleAdminPlusCheckouts, live from Stripe). Emails are typed by visitors: textContent only.
+async function loadPlusCheckouts(){
+  const box = document.getElementById('plusCheckoutsOutput');
+  try{
+    const r = await fetch('/api/admin/plus/checkouts?days='+document.getElementById('plusCheckoutDays').value); const d = await r.json();
+    if(!r.ok) throw new Error(d.error || 'HTTP '+r.status);
+    const mk = (tag, cls, text)=>{ const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; };
+    const s = d.summary, pct = (n)=> s.started ? ` (${Math.round(100*n/s.started)}%)` : '';
+    box.textContent = '';
+    const sum = mk('p'); sum.append(mk('b','',`${s.started} reached Stripe`), ` · ${s.paid} paid${pct(s.paid)} · `, mk('b','',`${s.left} left without paying${pct(s.left)}`), s.open ? ` · ${s.open} there now` : '');
+    box.appendChild(sum);
+    if(s.tests) box.appendChild(mk('p','fine',`Your ${s.tests} test${s.tests===1?' is':'s are'} listed below but not counted.`));
+    if(d.truncated) box.appendChild(mk('p','fine','Only the newest 500 Stripe checkouts were read. Pick fewer days.'));
+    if(!d.rows.length){ box.appendChild(mk('div','pending-empty','No one has reached the payment page in this period.')); return; }
+    const wrap = mk('div'); wrap.style.overflowX = 'auto';
+    const t = mk('table','mini-table'), head = mk('tr'); ['Who','Last tried','Tries','Result'].forEach(h=>head.appendChild(mk('th','',h))); t.appendChild(head);
+    const label = { paid:'✅ Paid', left:'🚪 Left without paying', open:'⏳ On the page now' };
+    d.rows.forEach(x=>{
+      const tr = mk('tr'), when = new Date(x.last_at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+      [(x.email||'No email')+(x.test?' (test)':''), when, x.tries, label[x.state]].forEach(c=>tr.appendChild(mk('td','',c))); t.appendChild(tr);
+    });
+    wrap.appendChild(t); box.appendChild(wrap);
+  }catch(e){ box.textContent = "Couldn't load checkouts: "+e.message; }
+}
 // ── Plus memberships & renewals (src/plus.js handleAdminPlusRenewals).
 async function plusAdminFetch(opts){
   const days = (document.getElementById('plusRenewalDays')||{}).value || 60;
@@ -2253,7 +2286,7 @@ const viewLoaded = {};
 const VIEW_LOADERS = {
   review: () => { loadPendingEvents(); loadReviewFeedback(); renderAddEventForm(); },
   pipeline: () => { loadSources(); loadFreshness(); loadWeeklyDiscovery(); loadHolidays(); loadArchiveStatus(); },
-  growth: () => { renderPlusFaq(); loadPlusFeedback(); loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
+  growth: () => { renderPlusFaq(); loadPlusCheckouts(); loadPlusFeedback(); loadPlusRenewals(); loadStats(); loadEngagement(); loadReferralsTrend(); loadSearchInsights(); loadWauTrend(); },
   experiments: () => loadRecExperiment(),
   content: () => loadPlaygroundsForPhoto(),
   partners: () => pkLoad(),
