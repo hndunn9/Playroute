@@ -389,7 +389,10 @@ keep reads proportional to traffic:
   `season-winter` (frost, snowbank, snowfall, a sleigh that flies across once per load, Santa hat, `--winter-*` tokens)
   with a decorative countdown chip (`#winterChip`, text only): "N sleeps till Santa" through the 23rd, "Santa comes
   tonight!" on the 24th, "Happy holidays!" on the 25th (kept religion-neutral on purpose). **Dec 26–31 is plain winter** (owner): `season-winter-after`, set in the head script, keeps the frost and snow and hides the sleigh, Santa hat and chip.
-  Reduced motion hides the sleigh and freezes snow. No theme Jan–Aug. Preview `?season=fall|harvest|winter|snow|off` (`snow` = plain winter).
+  Reduced motion hides the sleigh and freezes snow. **Jan 1–3 is `season-newyear`**: a smiling sun rises once from behind the Flatirons (`.ny-sky`, an SVG in the photo's own
+  1200x413 box; its clip path is the traced skyline, so re-trace it if `hero-flatirons.jpg` changes), a party hat on the logo and a "Day N of 365" chip.
+  No theme Jan 4–Aug. Playroute left beta on 2026-12-31 (owner): no Beta label on the logo. "Denver metro beta" in code is only a flag name.
+  Preview `?season=fall|harvest|winter|snow|newyear|off` (`snow` = plain winter).
 - **Holiday filter + nudge** (Dec 2026, public/index.html): Nov 15–Dec 25 (`isHolidaySeason`, `?season=winter` previews), a
   "Holiday" filter row ("🎅 Santa & holiday fun") appears when any event matches `isHolidayEvent` = `wantsSnow` plus
   `HOLIDAY_EXTRA_RE` (parades, light shows). `#holidayNudge` is an `.area-announce.holiday-nudge.has-snow` card (same card
