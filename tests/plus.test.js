@@ -182,3 +182,17 @@ test("new Plus members join the Sunday email; unsubscribers stay out", async () 
   assert.equal(await subscribeMemberToNewsletter(env, 4, "mock"), true, "testers' test purchases count");
   assert.equal(await subscribeMemberToNewsletter(env, 5, "mock"), false, "other preview purchases don't");
 });
+
+import { plusSetupCheck as __setup } from "../src/plus.js";
+test("plusSetupCheck names the failing piece without values", () => {
+  const ok = __setup({ STRIPE_SECRET_KEY: "sk_live_abc", STRIPE_PRICE_ID: "price_1", STRIPE_WEBHOOK_SECRET: "whsec_1", PLUS_ROLLOUT: "1" });
+  assert.equal(ok.checks.secret_key.state, "live");
+  assert.equal(ok.checks.price_id.state, "ok");
+  const bad = __setup({ STRIPE_SECRET_KEY: " pk_live_abc", STRIPE_PRICE_ID: "prod_1", STRIPE_WEBHOOK_SECRET: "" });
+  assert.equal(bad.stripe_ready, false);
+  assert.equal(bad.checks.secret_key.state, "publishable");
+  assert.equal(bad.checks.secret_key.extra_spaces, true);
+  assert.equal(bad.checks.price_id.state, "product_id");
+  assert.equal(bad.checks.webhook_secret.state, "missing");
+  assert.ok(!JSON.stringify(bad).includes("abc"));
+});

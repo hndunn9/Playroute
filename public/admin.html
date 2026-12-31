@@ -1408,6 +1408,25 @@ async function plusAdminFetch(opts){
   return data;
 }
 function plusDate(s){ if(!s) return '—'; const d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(' ','T')+'Z'); return isNaN(d) ? s : d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}); }
+// Live Stripe setup check (src/plus.js plusSetupCheck): which part is missing, never the values.
+function plusSetupHtml(st){
+  if(!st) return '';
+  const c = st.checks || {};
+  const why = {
+    missing:'not set', test:'is a test key (sk_test_), needs sk_live_', publishable:'is the publishable key (pk_), needs the secret key sk_live_',
+    unrecognized:'doesn\'t look right', product_id:'is a product ID (prod_), needs the price ID (price_)'
+  };
+  const line = (label, x) => {
+    const ok = x && (x.state === 'ok' || x.state === 'live');
+    const sp = x && x.extra_spaces ? ' · has a space or line break at the start or end' : '';
+    return `<li>${ok && !sp ? '✅' : '⚠️'} ${label}: ${ok ? 'looks right' : escapeHtml(why[x && x.state] || (x && x.state) || 'unknown')}${sp}</li>`;
+  };
+  const r = st.rollout || {};
+  const head = !st.plus_public ? 'Plus is switched off in the code.' : st.stripe_ready ? `Live Stripe is set up. Sign-ups are ${r.stage === 'off' ? 'paused' : 'open'} (PLUS_ROLLOUT = ${escapeHtml(c.rollout)}).` : 'Sign-ups are paused because live Stripe isn\'t fully set up:';
+  return `<div class="fine" style="margin:0 0 10px;"><b>Setup check.</b> ${head}<ul style="margin:4px 0 0 18px;padding:0;">
+    ${line('STRIPE_SECRET_KEY', c.secret_key)}${line('STRIPE_PRICE_ID', c.price_id)}${line('STRIPE_WEBHOOK_SECRET', c.webhook_secret)}
+    <li>PLUS_ROLLOUT: ${escapeHtml(c.rollout)}</li></ul></div>`;
+}
 async function loadPlusRenewals(){
   const out = document.getElementById('plusRenewalsOutput');
   out.innerHTML = '<div class="pending-empty">Loading…</div>';
@@ -1431,7 +1450,7 @@ async function loadPlusRenewals(){
           ${test?`<button class="btn-sm ghost" onclick="plusRenewalAction({action:'simulate_renewal',user_id:${r.user_id},days:30}, 'Move this test membership to renew in 30 days?')">Renew in 30d (test)</button>`:''}
         </td></tr>`;
     }).join('');
-    out.innerHTML = `<div class="pk-stat-grid">
+    out.innerHTML = plusSetupHtml(d.setup) + `<div class="pk-stat-grid">
         ${tile(s.active,'active members')}
         ${tile(s.renewing_30,'renewing in 30 days')}
         ${tile('$'+(s.renewing_30_cents/100).toFixed(2),'renewing in 30 days ($)')}

@@ -59,6 +59,30 @@ export const gateOn = (mode) => mode !== "off";
 export function stripeReady(env) {
   return /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY || "") && !!env.STRIPE_PRICE_ID && !!env.STRIPE_WEBHOOK_SECRET;
 }
+// Admin-only: which part of the live Stripe setup passes, without showing any value.
+// Explains a "sign-ups are paused" message (plusRollout stage "off").
+export function plusSetupCheck(env) {
+  const raw = (k) => (env[k] == null ? "" : String(env[k]));
+  const kind = (v) => {
+    const t = v.trim();
+    if (!t) return "missing";
+    if (/^(sk|rk)_live_/.test(t)) return "live";
+    if (/^(sk|rk)_test_/.test(t)) return "test";
+    if (/^pk_/.test(t)) return "publishable";
+    return "unrecognized";
+  };
+  const spaces = (v) => v !== v.trim();
+  const key = raw("STRIPE_SECRET_KEY"), price = raw("STRIPE_PRICE_ID"), hook = raw("STRIPE_WEBHOOK_SECRET");
+  const checks = {
+    secret_key: { state: kind(key), extra_spaces: spaces(key) },
+    price_id: { state: !price.trim() ? "missing" : /^price_/.test(price.trim()) ? "ok" : /^prod_/.test(price.trim()) ? "product_id" : "unrecognized", extra_spaces: spaces(price) },
+    webhook_secret: { state: !hook.trim() ? "missing" : /^whsec_/.test(hook.trim()) ? "ok" : "unrecognized", extra_spaces: spaces(hook) },
+    rollout: String(env.PLUS_ROLLOUT ?? "(unset)")
+  };
+  const mode = PLUS_PUBLIC ? "live" : "off";
+  return { plus_public: PLUS_PUBLIC, stripe_ready: stripeReady(env), rollout: plusRollout(env, mode), checks };
+}
+
 // Who gets the free-window limit once PLUS_PUBLIC is on. PLUS_ROLLOUT (Worker var):
 //   unset / "off"  nobody, and new checkouts are closed (the stop switch; members keep Plus)
 //   "1".."100"     that share of NEW visitors; everyone who had already used Playroute keeps it all
@@ -442,6 +466,7 @@ export async function handleAdminPlusRenewals(request, env, url, sendEmail) {
   });
   return pj({
     summary: summarizeMemberships(rows, now),
+    setup: plusSetupCheck(env),
     window: NOTICE_WINDOW, reminder_days: REMINDER_DAYS,
     upcoming: rows.filter((r) => r.days_left >= -7 && r.days_left <= days),
     total: rows.length
