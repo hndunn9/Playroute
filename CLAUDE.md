@@ -421,7 +421,7 @@ keep reads proportional to traffic:
 - The owner's goal metric is daily active users; Google Analytics is the source of truth.
 - **Playroute's Picks** (paid partner placements) live in D1 `partner_previews`, managed in admin > Partners.
   A Pick runs only when approved by the partner (`/partners/preview/<token>`), marked paid, and within
-  `go_live_date`..`ends_on`. It is **feature-flagged off**: `PICKS_PUBLIC` (src/index.js, app API + newsletter)
+  `go_live_date`..`ends_on`. It is **live since 2026-12-31 as a 1% pilot**: `PICKS_PUBLIC` (src/index.js, app API + newsletter)
   and `FEATURE_PICKS_ENABLED` (public/index.html). Flip both in one PR to launch. Previews work with the flag off:
   `/?ff_picks=<token>` (app) and `/partners/preview/<token>/newsletter`. Editing content after approval resets it to draft.
   Stats: D1 `pick_stats` (pick slug + MT day). The app sends one impression per visit when a card is ≥50% on screen
@@ -449,7 +449,7 @@ keep reads proportional to traffic:
   guaranteed. Don't add copy there that promises a fixed spot or format.
 - **Playroute Plus** (Dec 2026, `src/plus.js`, **feature-flagged off**): free = today and tomorrow (`PLUS_FREE_DAYS` = 1 day past today, in src/plus.js and public/index.html; owner, 2026-12-22, was 7 days), Plus
   ($20/year) = the rest of the 90-day list. Launch = flip `PLUS_PUBLIC` (src/plus.js) and `FEATURE_PLUS_ENABLED`
-  (public/index.html) in one PR, **which still locks nothing**: the `PLUS_ROLLOUT` Worker variable (Cloudflare dashboard, no deploy) decides who
+  (public/index.html) in one PR, **which still locks nothing**: the `PLUS_ROLLOUT` Worker variable decides who (since 2026-12-31 it's set in wrangler.jsonc `vars`, so a dashboard edit lasts only until the next deploy; change it there)
   gets the limit (`plusRollout`). Unset/`off` = nobody and checkout closed (stop switch; members keep Plus); `1`–`100` = that % of
   NEW visitors (localStorage `pr_plusPilot`; anyone who used Playroute before is never limited); `all` = everyone. It stays off unless a
   live Stripe key, price and webhook secret are all set. In a pilot `/api/events` stays whole and the app trims it (`plusTrimToFree`);

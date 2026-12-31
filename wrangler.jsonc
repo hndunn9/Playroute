@@ -57,6 +57,11 @@
   // (without this, every deploy wipes them).
   "keep_vars": true,
 
+  // Plus pilot (owner, 2026-12-31): 1% of new visitors get the free-window limit.
+  // A dashboard edit to PLUS_ROLLOUT lasts only until the next deploy; change it here.
+  // "off" closes checkout (members keep Plus). See plusRollout in src/plus.js.
+  "vars": { "PLUS_ROLLOUT": "1" },
+
   "triggers": {
     "crons": ["0 9 * * *", "0 18 * * SUN", "0 20 * * SUN", "0 22 * * SUN", "0 9 1 * *"]
   }
