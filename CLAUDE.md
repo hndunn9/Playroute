@@ -65,6 +65,9 @@ keep reads proportional to traffic:
   never displays.
 - `season_start` / `season_end` are **MM-DD only**, never YYYY-MM-DD.
   Wraparound ranges work.
+- **`duration_minutes` decides when an event drops off the app** (missing = 60 min). Approval copies it, or works it out from
+  `display_time` (`src/event-length.js`). Set it on any row you write to `events` directly. Until 2026-12-31 approval lost it, so
+  long events vanished an hour after they started.
 - Skip dates within a recurring series with `excluded_ranges`
   (JSON `[["YYYY-MM-DD","YYYY-MM-DD"], ...]`), **not** a note in the description.
 - **Never type `\u` escapes in SQL strings.** D1 stores them literally. Use real

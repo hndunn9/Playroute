@@ -26,6 +26,7 @@ import { FIT4MOM_URL, parseFit4momBlocks, mapFit4momEvent } from "./fit4mom.js";
 import { DL_CALENDAR_URL, parseDlCards, dlCandidate, dlCleanTitle, parseDlDetail, mapDlEvent } from "./downtown-longmont.js";
 import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, shareCardTree, defaultCardTree, cardHash, shareMeta } from "./share-card.js";
 import { renderCardPng } from "./og-render.js";
+import { eventMinutes } from "./event-length.js";
 import { DAY_PAGE_HORIZON, pickDayPage, eventsBetween, rollNotice, dayParts, countByCity } from "./day-pages.js";
 import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
 import { PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
@@ -4124,8 +4125,8 @@ async function upsertEvent(env, ev) {
     `INSERT INTO events
       (title, source, city, category, cost, age_min, age_max, day_of_week,
        start_time, display_time, recurrence, event_date, note, source_url,
-       verified, libcal_event_id, season_start, season_end, source_id, last_scraped_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+       verified, libcal_event_id, season_start, season_end, source_id, duration_minutes, last_scraped_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
      ON CONFLICT(libcal_event_id) WHERE libcal_event_id IS NOT NULL DO UPDATE SET
        title=excluded.title,
        source=excluded.source,
@@ -4143,6 +4144,7 @@ async function upsertEvent(env, ev) {
        season_start=excluded.season_start,
        season_end=excluded.season_end,
        source_id=excluded.source_id,
+       duration_minutes=COALESCE(excluded.duration_minutes, events.duration_minutes),
        last_scraped_at=CURRENT_TIMESTAMP
      ON CONFLICT(title, city, source, day_of_week, start_time, COALESCE(event_date,'')) DO UPDATE SET
        category=excluded.category,
@@ -4157,6 +4159,7 @@ async function upsertEvent(env, ev) {
        season_start=excluded.season_start,
        season_end=excluded.season_end,
        source_id=excluded.source_id,
+       duration_minutes=COALESCE(excluded.duration_minutes, events.duration_minutes),
        last_scraped_at=CURRENT_TIMESTAMP`
   ).bind(
     ev.title,
@@ -4177,7 +4180,8 @@ async function upsertEvent(env, ev) {
     ev.libcal_event_id,
     ev.season_start ?? null,
     ev.season_end ?? null,
-    ev.source_id ?? null
+    ev.source_id ?? null,
+    eventMinutes(ev)
   ).run();
 }
 
@@ -6150,8 +6154,8 @@ async function handleApprovePending(env, url) {
     }
     try {
       await env.DB.prepare(
-        `UPDATE events SET start_time = ?, day_of_week = ?, event_date = ?, display_time = ?, last_scraped_at = CURRENT_TIMESTAMP WHERE id = ?`
-      ).bind(row.start_time, row.day_of_week, row.event_date, row.display_time, row.existing_event_id).run();
+        `UPDATE events SET start_time = ?, day_of_week = ?, event_date = ?, display_time = ?, duration_minutes = COALESCE(?, duration_minutes), last_scraped_at = CURRENT_TIMESTAMP WHERE id = ?`
+      ).bind(row.start_time, row.day_of_week, row.event_date, row.display_time, eventMinutes(row), row.existing_event_id).run();
     } catch (err) {
       // idx_events_dedup: a live row already exists at the "new" time, so this
       // was two sessions of the same program, not a time change. Leave both
@@ -6207,7 +6211,8 @@ async function handleApprovePending(env, url) {
       libcal_event_id: row.dedup_key,
       source_id: row.source_id ?? null,
       season_start: row.season_start ?? null,
-      season_end: row.season_end ?? null
+      season_end: row.season_end ?? null,
+      duration_minutes: row.duration_minutes ?? null
     });
   } catch (err) {
     // Belt-and-suspenders: upsertEvent's two chained ON CONFLICT clauses
