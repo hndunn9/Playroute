@@ -10,7 +10,7 @@
 //   after that       everyone
 import { sha256Hex } from "./plus.js";
 
-export const PLUS_START_DATE = null; // "YYYY-MM-DD", Mountain time
+export const PLUS_START_DATE = "2027-03-01"; // "YYYY-MM-DD", Mountain time
 export const PLUS_NOTICE_DAYS = 14;  // the least warning any earlier visitor gets
 export const PLUS_GRACE_DAYS = 30;   // how long latecomers can still get that warning
 
