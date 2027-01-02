@@ -28,6 +28,7 @@ import { SHARE_PATH_RE, SHARE_IMAGE_RE, DEFAULT_IMAGE_PATH, shareCardData, share
 import { renderCardPng } from "./og-render.js";
 import { DAY_PAGE_HORIZON, pickDayPage, eventsBetween, rollNotice, dayParts, countByCity } from "./day-pages.js";
 import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
+import { sendOwnerAlerts } from "./plus-owner-alerts.js";
 import { handleAdminPlusCheckouts, PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
 import { digestPlusNoticeHtml, digestPlusNoticeText, handlePlusFeedback, handleAdminPlusFeedback, handlePlusStep, recordPlusStep } from "./plus-notice.js";
 import { adminGate } from "./admin-auth.js";
@@ -8137,6 +8138,8 @@ const worker = {
     ctx.waitUntil(runPlusRenewalNotices(env, sendDigestEmail)
       .then((sent) => { if (sent.length) console.log("[plus] renewal notices", JSON.stringify(sent.map(({ email, ...r }) => r))); })
       .catch((err) => console.error("[plus] renewal notices failed", err)));
+    // Retries any owner email about Plus that the webhook couldn't send.
+    ctx.waitUntil(sendOwnerAlerts(env, sendDigestEmail).catch((err) => console.error("[plus] owner alerts failed", err)));
   },
   // HTTP entry point — this is what the frontend fetches from instead of
   // using a hardcoded JS array.
@@ -8189,7 +8192,12 @@ const worker = {
       if (url.pathname === "/api/plus/logout" && request.method === "POST") return await handlePlusLogout(request, env, url);
       if (url.pathname === "/api/plus/checkout" && request.method === "POST") return await handlePlusCheckout(request, env, url, sendDigestEmail);
       if (url.pathname === "/api/plus/portal" && request.method === "POST") return await handlePlusPortal(request, env, url);
-      if (url.pathname === "/api/stripe-webhook" && request.method === "POST") return await handleStripeWebhook(request, env);
+      if (url.pathname === "/api/stripe-webhook" && request.method === "POST") {
+        const res = await handleStripeWebhook(request, env);
+        // After Stripe has its answer: email the owner about anything new.
+        if (res.ok) ctx.waitUntil(sendOwnerAlerts(env, sendDigestEmail).catch((err) => console.error("[plus] owner alerts failed", err)));
+        return res;
+      }
       if (url.pathname === "/plus/magic") return await handlePlusMagic(request, env, url);
       if (url.pathname === "/plus/mock-checkout") return await handleMockCheckout(request, env, url);
       if (url.pathname === "/plus/mock-billing") return await handleMockBilling(request, env, url);

@@ -839,6 +839,11 @@ async function endRefundedMembership(env, charge, source) {
   if (!known) return { ignored: "not a Plus payment" };
   const latest = typeof sub.latest_invoice === "string" ? sub.latest_invoice : sub.latest_invoice?.id;
   if (latest !== invoiceId) return { ignored: "refund of an earlier year" };
+  // Lets the owner's email say "refunded", not just "ended" (src/plus-owner-alerts.js).
+  // Saved before the cancel, whose own webhook can arrive first.
+  await env.DB.prepare(
+    `INSERT INTO plus_stripe_events (id, type, created, received_at) VALUES (?, 'owner_alert', 0, datetime('now')) ON CONFLICT(id) DO NOTHING`
+  ).bind(`owner:refund-marker:${subId}`).run();
   if (!["canceled", "incomplete_expired"].includes(sub.status)) {
     sub = await stripeApi(env, `subscriptions/${encodeURIComponent(subId)}`, null, { method: "DELETE" });
   }

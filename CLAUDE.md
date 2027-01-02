@@ -496,6 +496,9 @@ keep reads proportional to traffic:
   Tests: `tests/plus-flow.test.js` runs the whole flow on real SQL (`tests/helpers/d1.js`) with a stand-in Stripe (`tests/helpers/stripe.js`).
   GA4: plus_gate_view, plus_sheet_open, plus_signup_start, plus_code_sent, plus_signed_in, plus_checkout_start,
   plus_purchase, plus_manage (each carries `plus_preview`). Tables: `migrations/2026-12-13-playroute-plus.sql`.
+  **Owner emails** (`src/plus-owner-alerts.js`, Jan 2027): new member, renewal turned off, failed renewal, membership ended, full refund and
+  `plus_feedback` alerts go to hello@playroute.co (forwards to the owner), once each. Runs after every Stripe webhook and in the daily cron (which retries failures). It compares
+  saved memberships with what was sent (`plus_stripe_events` ids starting `owner:`), real purchases only. Partial refunds and disputes don't email.
   **Renewal notices** (Colorado C.R.S. 6-1-732: yearly auto-renewals need a notice 25–40 days before each renewal with
   date, price and an online cancel): the daily cron runs `runPlusRenewalNotices` and sends the notice once a renewal is
   38 days out (`NOTICE_WINDOW.sendAt`), plus a courtesy reminder at 7 days (`REMINDER_DAYS`, null to drop). Logged in
