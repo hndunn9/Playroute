@@ -37,7 +37,7 @@ export function digestPlusNoticeHtml(nowMs = Date.now(), start = PLUS_START_DATE
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:8px 24px 10px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #D3D8C8;border-radius:12px;"><tr><td style="padding:14px 16px;font-family:-apple-system,sans-serif;">
         <div style="font-size:14.5px;font-weight:700;color:#1F2A22;">Playroute is changing on ${startDateLabel(start)}</div>
-        <div style="font-size:13px;line-height:1.5;color:#6B7268;margin-top:4px;">Today and tomorrow stay free in the app. Seeing further ahead will be part of Playroute Plus, $20 a year. This email stays free.</div>
+        <div style="font-size:13px;line-height:1.5;color:#6B7268;margin-top:4px;">Today and tomorrow stay free in the app. Seeing further ahead will be part of Playroute Plus, $20 a year for up to 3 people in your household. This email stays free.</div>
         <a href="${NOTICE_LINK}" style="display:inline-block;margin-top:8px;font-size:13px;font-weight:700;color:#A8623A;">Read more and tell us what you think</a>
       </td></tr></table>
     </td></tr></table>`;
@@ -45,7 +45,7 @@ export function digestPlusNoticeHtml(nowMs = Date.now(), start = PLUS_START_DATE
 export function digestPlusNoticeText(nowMs = Date.now(), start = PLUS_START_DATE) {
   if (noticePhase(nowMs, start) !== "before") return [];
   return [`PLAYROUTE IS CHANGING ON ${startDateLabel(start).toUpperCase()}`,
-    "Today and tomorrow stay free in the app. Seeing further ahead will be part of Playroute Plus, $20 a year. This email stays free.",
+    "Today and tomorrow stay free in the app. Seeing further ahead will be part of Playroute Plus, $20 a year for up to 3 people in your household. This email stays free.",
     `Read more and tell us what you think: ${NOTICE_LINK}`, ""];
 }
 

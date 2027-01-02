@@ -525,7 +525,9 @@ keep reads proportional to traffic:
   household gets one generic "can't be added" message. Admin > Growth > renewals shows "N of 3" per payer and flags (swap limit,
   12+ sign-ins or 4+ devices signed out in 30 days): flags only, the owner decides. The table turns into cards under 640px.
   Tables: `migrations/2027-01-02-plus-households.sql` (run before switching on; with the flag off nothing reads them).
-  Add a households answer to `PLUS_FAQ` when it launches.
+  Migration ran on playroute-db 2027-01-02. Copy that mentions households: the Jan 3 "Coming soon" strip (`PLUS_SOON`), the Sunday
+  notice strip and the "What's changing" sheet (future tense, always shown); the join pitch and welcome line only while
+  `plusState.households` is true (it's what people buy now); two `PLUS_FAQ` replies.
   **Plus members join the Sunday email** (owner, 2026-12-14): `subscribeMemberToNewsletter` runs on `checkout.session.completed`
   and on a test-checkout purchase. `ON CONFLICT DO NOTHING`, so anyone who unsubscribed stays unsubscribed. Test/mock
   purchases count only for `PLUS_TEST_EMAILS`. The checkout step and /privacy say Plus includes the Sunday email.

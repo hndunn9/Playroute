@@ -3478,6 +3478,8 @@ function plusKeydown(e){
 function plusPreviewLine(){ return plusPreview() ? `<p class="plus-fine">Preview. Checkout is a test, and nothing is charged.</p>` : ""; }
 const PLUS_MARK_CAL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>';
 const PLUS_MARK_MAIL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>';
+// Only while households are switched on (PLUS_HOUSEHOLDS), since it's part of what they'd buy today.
+function plusHouseholdPitch(){ return plusState && plusState.households ? plusRow(PLUS_MARK_MAIL, "One membership covers up to 3 people in your household. Each person signs in with their own email.") : ""; }
 function plusRow(mark, text){ return `<div class="plus-row"><div class="plus-mark" aria-hidden="true">${mark}</div><div class="plus-body"><p class="plus-text">${text}</p></div></div>`; }
 // A few real events past the free days.
 function plusAheadList(){
@@ -3513,6 +3515,7 @@ function renderPlusStep(step, msg, isErr){
     html = plusRow(PLUS_MARK_CAL, n
         ? `The free calendar covers today and tomorrow. <b>${n} more events</b> are already posted${from?` from ${escapeHtml(from)} on`:""}. Plus opens them up for $20 a year.`
         : `The free calendar covers today and tomorrow. Plus opens up everything after that for $20 a year.`)
+      + plusHouseholdPitch()
       + plusAheadList()
       + (signedIn ? `${note}<button type="button" class="plus-go" onclick="renderPlusStep('checkout')">Continue</button>` : `<form class="plus-join" onsubmit="event.preventDefault();plusJoin()">
           <label class="plus-h" for="plusEmailInput">Your email</label>
@@ -3542,13 +3545,14 @@ function renderPlusStep(step, msg, isErr){
         <div class="plus-actions">${stripeToo?`<button type="button" class="plus-later" onclick="plusCheckout('stripe')">Use Stripe test mode</button>`:""}<button type="button" class="plus-later" onclick="plusSignOut()">Sign out</button></div>${plusPreviewLine()}`;
   } else if(step==="welcome"){
     title.textContent = "You're all set";
-    html = plusRow(PLUS_MARK_CAL, `Everything past tomorrow is in your feed now. You'll stay signed in on this device.`)
+    html = plusRow(PLUS_MARK_CAL, `Everything past tomorrow is in your feed now. You'll stay signed in on this device.${plusState && plusState.households ? " You can add up to 2 more people in your household from your account." : ""}`)
       + `${note}<button type="button" class="plus-go" onclick="plusSeeAhead()">Show me</button>${plusPreviewLine()}`;
   } else if(step==="notice"){
     const mine = plusMyStart();
     title.textContent = "What's changing";
     html = `<div class="plus-why">
         <p class="plus-text">${mine ? `From <b>${plusDayLabel(mine)}</b>, the` : "The"} free calendar covers today and tomorrow. Plus, at <b>$20 a year</b>, shows the weekend and everything after it. It pays for keeping the calendar up to date.</p>
+        <div><h3 class="plus-h">What's in Plus</h3><ul class="plus-list"><li>The weekend and every event after it, up to about three months ahead</li><li>One membership for up to 3 people in your household, each with their own sign-in</li></ul></div>
         <div><h3 class="plus-h">Always free</h3><ul class="plus-list"><li>Every event today and tomorrow</li><li>Playgrounds and hikes</li><li>The Sunday email, with the week ahead</li><li>Any event a friend shares with you</li></ul></div>
         <p class="plus-text">You won't be signed up or charged for anything unless you choose Plus.</p>
       </div>${plusFeedbackBlock()}`;
