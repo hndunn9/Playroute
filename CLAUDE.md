@@ -362,7 +362,7 @@ keep reads proportional to traffic:
   Run `node src/newsletter-agent-eval.js` after changing the helpers.
 - **New Year's Eve section** (one-off, owner 2026-12-24, `src/nye-section.js`): hand-picked event ids shown above "Don't miss these" in issues built Dec 24–30, 2026 only.
   Times and towns come from the live rows; those events are left out of the rest of that email. Copy the pattern for another themed issue, or delete it after.
-- **Newsletter offer slot** (the tan strip above the Ko-fi ask, `digestOfferHtml`/`digestOfferText` in src/index.js): shows the Little Grove PLAYROUTE code (10% off, owner 2026-12-05) through `DIGEST_LITTLE_GROVE.until` (2026-12-31, Mountain time), then falls back to the Best Day Ever Kids affiliate line by itself. It is built at send time, so it is not stored in `newsletter_drafts`; a template change must be merged before Sunday's send.
+- **Newsletter offer slot** (the tan strip above the Ko-fi ask, `src/newsletter-offer.js`): the Best Day Ever Kids affiliate line, except through 2027-01-03 (`PLUS_SOON.until`, Mountain time), when it's the owner's "Coming soon: Playroute Plus" note. That issue leaves out the Plus notice strip, so readers never see two. It is built at send time, so it is not stored in `newsletter_drafts`; a template change must be merged before Sunday's send.
 - **Weekly email card** (Dec 2026, `buildNlNudge` in public/index.html): a card under the first day's events with the
   email field already open ("Plan your week in 2 minutes" / "Send me Sunday"). Caps unchanged (once per visit, 4+ days
   apart, 3 showings max, gone for good after a dismiss or a sign-up; owner: stay gone after a dismiss). Not shown on visits
