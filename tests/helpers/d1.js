@@ -16,7 +16,7 @@ export function fakeD1(files, extra = "") {
         const st = db.prepare(sql);
         if (kind === "first") return st.get(...args) ?? null;
         if (kind === "all") return { results: st.all(...args) };
-        return { meta: { changes: Number(st.run(...args).changes) } };
+        const r = st.run(...args); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
       };
       const api = {
         bind(...a) { args = a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v)); return api; },
