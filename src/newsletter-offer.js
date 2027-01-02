@@ -1,10 +1,10 @@
 // The tan strip above the Ko-fi ask in the Sunday email. Built at send time.
-// Jan 3, 2027 issue only (owner's wording, 2027-01-01): Plus is coming soon.
+// Jan 3, 2027 issue only (owner's wording, 2027-01-01; household line added 2027-01-02): Plus is coming soon.
 // Afterwards the affiliate line comes back on its own.
 const PLUS_SOON = {
   until: "2027-01-03",
   title: "👋 Coming soon: Playroute Plus",
-  body: "Soon, today and tomorrow will stay free, and planning further ahead will be part of Plus at $20 a year. Nothing changes for you today, and we'll give you plenty of notice. Questions? Write to",
+  body: "Soon, today and tomorrow will stay free, and planning further ahead will be part of Plus at $20 a year. One membership covers up to 3 people in your household, each with their own sign-in. Nothing changes for you today, and we'll give you plenty of notice. Questions? Write to",
   email: "hello@playroute.co"
 };
 const BDEK_URL = "https://bestdayeverkids.com?sca_ref=11971740.LIQBY7i7kE";
