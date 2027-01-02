@@ -344,6 +344,18 @@
   .nl-table th{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);border-top:0;}
   .pk-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;}
   @media (max-width:520px){.pk-grid{grid-template-columns:1fr;}}
+  /* Plus renewals: cards on a phone instead of a 8-column table */
+  .plus-ren-acts{white-space:nowrap;}
+  @media (max-width:640px){
+    .plus-ren thead{display:none;}
+    .plus-ren, .plus-ren tbody, .plus-ren tr, .plus-ren td{display:block;width:100%;box-sizing:border-box;}
+    .plus-ren tr{border-top:1px solid var(--line,#ddd);padding:8px 0;}
+    .plus-ren td{padding:4px 0;overflow-wrap:anywhere;}
+    .plus-ren td::before{content:attr(data-label);display:block;font-size:11px;color:#666;}
+    .plus-ren td[data-label="Member"]{font-weight:600;font-size:14px;}
+    .plus-ren td[data-label="Member"]::before{content:none;}
+    .plus-ren td.plus-ren-acts{white-space:normal;display:flex;flex-wrap:wrap;gap:6px;}
+  }
   .pk-flag{font-size:12.5px;padding:10px;border-radius:8px;background:#F6EBCB;color:#5C4A12;margin-bottom:12px;line-height:1.5;}
   /* Admin sign-in (src/admin-auth.js) */
   .signin{position:fixed;inset:0;z-index:1000;background:var(--ground);display:flex;align-items:center;justify-content:center;padding:20px;}
@@ -1469,17 +1481,23 @@ async function loadPlusRenewals(){
     const s = d.summary;
     const tile = (v,l)=>`<div class="pk-stat"><b>${v}</b>${l}</div>`;
     const noticeLabel = {sent:'✅ Sent', due:'⏳ Due now', late:'⚠️ Late (past day 25)', scheduled:'Scheduled', 'n/a':'—'};
+    const hhOn = !!d.households_on && d.upcoming.some(r=>r.household);
+    const flagLabel = {swap_limit:'🚩 Swap limit reached', signins:'🚩 Many sign-ins (30 days)', devices:'🚩 Devices keep getting signed out'};
+    const hhCell = (h)=>!h ? '—' : `${h.size} of ${h.max}${h.invited?`<div class="fine">${h.invited} invite${h.invited===1?'':'s'} open</div>`:''}`
+      + `<div class="fine">${h.year_people} joined this year · ${h.signins_30d} sign-in${h.signins_30d===1?'':'s'} in 30d</div>`
+      + h.flags.map(f=>`<div class="fine" style="color:#A33;">${flagLabel[f]||escapeHtml(f)}</div>`).join('');
     const rows = d.upcoming.map(r=>{
       const n = r.notices || {};
       const test = r.source !== 'stripe';
       return `<tr>
-        <td>${escapeHtml(r.email)}${test?` <span class="fine">(${escapeHtml(r.source)})</span>`:''}</td>
-        <td>${plusDate(r.current_period_end)}<div class="fine">${r.days_left} day${r.days_left===1?'':'s'}</div></td>
-        <td>$${((r.renewal_amount_cents ?? 2000)/100).toFixed(2)}</td>
-        <td>${r.status==='past_due'?'⚠️ Past due':r.cancel_at_period_end?'Off (ends)':escapeHtml(r.status==='active'?'On':r.status)}</td>
-        <td>${noticeLabel[r.notice_state]||r.notice_state}${n.annual_notice?`<div class="fine">${plusDate(n.annual_notice.sent_at)}${n.annual_notice.late?' · late':''}</div>`:(r.notice_state==='scheduled'?`<div class="fine">${plusDate(r.notice_on)}</div>`:'')}</td>
-        <td>${n.reminder_7?`✅ ${plusDate(n.reminder_7.sent_at)}`:'—'}</td>
-        <td style="white-space:nowrap;">
+        <td data-label="Member">${escapeHtml(r.email)}${test?` <span class="fine">(${escapeHtml(r.source)})</span>`:''}</td>
+        <td data-label="Renews">${plusDate(r.current_period_end)}<div class="fine">${r.days_left} day${r.days_left===1?'':'s'}</div></td>
+        ${hhOn?`<td data-label="Household">${hhCell(r.household)}</td>`:''}
+        <td data-label="Amount">$${((r.renewal_amount_cents ?? 2000)/100).toFixed(2)}</td>
+        <td data-label="Auto-renew">${r.status==='past_due'?'⚠️ Past due':r.cancel_at_period_end?'Off (ends)':escapeHtml(r.status==='active'?'On':r.status)}</td>
+        <td data-label="Renewal notice">${noticeLabel[r.notice_state]||r.notice_state}${n.annual_notice?`<div class="fine">${plusDate(n.annual_notice.sent_at)}${n.annual_notice.late?' · late':''}</div>`:(r.notice_state==='scheduled'?`<div class="fine">${plusDate(r.notice_on)}</div>`:'')}</td>
+        <td data-label="7-day reminder">${n.reminder_7?`✅ ${plusDate(n.reminder_7.sent_at)}`:'—'}</td>
+        <td class="plus-ren-acts">
           <button class="btn-sm ghost" onclick="plusRenewalAction({action:'send_one',user_id:${r.user_id},kind:'annual_notice'}, 'Email the renewal notice to this member now?')">Send notice</button>
           ${test?`<button class="btn-sm ghost" onclick="plusRenewalAction({action:'simulate_renewal',user_id:${r.user_id},days:30}, 'Move this test membership to renew in 30 days?')">Renew in 30d (test)</button>`:''}
         </td></tr>`;
@@ -1491,11 +1509,14 @@ async function loadPlusRenewals(){
         ${tile(s.auto_renew_off,'auto-renew off')}
         ${tile(s.past_due,'past due')}
         ${tile(s.notices_due + s.notices_late,'notices due now')}
+        ${hhOn?tile(s.households_flagged||0,'households flagged'):''}
       </div>
+      ${d.households_note?`<p class="fine">${escapeHtml(d.households_note)}</p>`:''}
+      ${hhOn&&s.households_flagged?`<p class="fine">A flag only means "worth a look" (a household at its yearly swap limit, or lots of sign-ins). Nothing is blocked automatically.</p>`:''}
       ${s.active_test?`<p class="fine">${s.active_test} test membership${s.active_test===1?'':'s'} (mock or Stripe test mode) not counted above.</p>`:''}
       ${s.notices_late?`<p class="fine" style="color:#A33;">⚠️ ${s.notices_late} notice${s.notices_late===1?' is':'s are'} inside 25 days and still unsent. Send now.</p>`:''}
-      ${d.upcoming.length?`<div style="overflow-x:auto;"><table class="pk-table" style="width:100%;font-size:13px;border-collapse:collapse;">
-        <thead><tr><th align="left">Member</th><th align="left">Renews</th><th align="left">Amount</th><th align="left">Auto-renew</th><th align="left">Renewal notice</th><th align="left">7-day reminder</th><th></th></tr></thead>
+      ${d.upcoming.length?`<div style="overflow-x:auto;"><table class="pk-table plus-ren" style="width:100%;font-size:13px;border-collapse:collapse;">
+        <thead><tr><th align="left">Member</th><th align="left">Renews</th>${hhOn?'<th align="left">Household</th>':''}<th align="left">Amount</th><th align="left">Auto-renew</th><th align="left">Renewal notice</th><th align="left">7-day reminder</th><th></th></tr></thead>
         <tbody>${rows}</tbody></table></div>`:`<div class="pending-empty">No memberships renewing in this window (${d.total} total).</div>`}`;
   }catch(err){
     out.innerHTML = `<div class="pending-empty">${escapeHtml(err.message)}</div>`;

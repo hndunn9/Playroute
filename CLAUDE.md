@@ -512,6 +512,20 @@ keep reads proportional to traffic:
   Admin > Growth > "Plus memberships & renewals" (`/api/admin/plus/renewals`) lists upcoming renewals, notice status,
   and has Send due now / Send notice / "Renew in 30d (test)" (moves a test membership so the emails can be tried).
   It returns member emails, so its handler re-checks the admin sign-in. Columns/table: `migrations/2026-12-13-plus-renewal-notices.sql`.
+  **Households** (Jan 2027, owner; `src/plus-household.js`, handlers in `src/plus.js`, **off until `PLUS_HOUSEHOLDS` = `on`** in
+  wrangler.jsonc `vars`; previews always have it, but previews only exist while `PLUS_PUBLIC` is off). One membership covers up to
+  3 people (`HOUSEHOLD_MAX`, payer included). Account sheet > "Your household": the payer types an email and taps Send invite; the
+  email's "Join <payer>'s household" link (`/plus/join?t=`, GET shows a button, POST joins and signs in, works once, 7 days) or a
+  code sign-in with that address joins. No card, no shared password. Pending invites can be resent (5 min apart, 5 max) or cancelled.
+  Member access is read from the payer's `plus_entitlements` row (`plusAccess` = "own" | "household"; use it, not
+  `entitlementActive`, for access), so renewal notices, owner alerts and refunds stay with the payer and a full refund ends it for all.
+  Members can't open billing and can leave. Limits, none by IP or location: 2 seats; at most `PEOPLE_PER_YEAR` (4) different people
+  joining in any 365 days (removing is never blocked, re-filling is; re-adding someone from this year is free); 3 signed-in devices
+  per person (`DEVICES_PER_PERSON`; a new sign-in ends the oldest, logged in `plus_signins`). Someone with their own Plus or in another
+  household gets one generic "can't be added" message. Admin > Growth > renewals shows "N of 3" per payer and flags (swap limit,
+  12+ sign-ins or 4+ devices signed out in 30 days): flags only, the owner decides. The table turns into cards under 640px.
+  Tables: `migrations/2027-01-02-plus-households.sql` (run before switching on; with the flag off nothing reads them).
+  Add a households answer to `PLUS_FAQ` when it launches.
   **Plus members join the Sunday email** (owner, 2026-12-14): `subscribeMemberToNewsletter` runs on `checkout.session.completed`
   and on a test-checkout purchase. `ON CONFLICT DO NOTHING`, so anyone who unsubscribed stays unsubscribed. Test/mock
   purchases count only for `PLUS_TEST_EMAILS`. The checkout step and /privacy say Plus includes the Sunday email.

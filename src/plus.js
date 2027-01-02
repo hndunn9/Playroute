@@ -1,6 +1,9 @@
 import { adminAuthorized } from "./admin-auth.js";
 import { DENVER_METRO_BETA_CITIES } from "./denver-sources.js";
 import { noticePhase, PLUS_START_DATE } from "./plus-notice.js";
+import { householdsOn, householdSummary, householdOwnerView, householdAdmin, inviteBlocked, inviteEmail, memberState,
+  DEVICES_PER_PERSON, HOUSEHOLD_SEATS, INVITE_DAYS, INVITES_PER_DAY, RESEND_GAP_MIN, RESENDS_MAX } from "./plus-household.js";
+export { householdsOn };
 // Playroute Plus: free = today and tomorrow, Plus ($20/year) = everything ahead.
 //
 // Feature-flagged. While PLUS_PUBLIC is false nothing changes for visitors;
@@ -511,8 +514,15 @@ export async function handleAdminPlusRenewals(request, env, url, sendEmail) {
     const notice_on = r.current_period_end ? new Date(parseDbTime(r.current_period_end) - NOTICE_WINDOW.sendAt * DAY_MS).toISOString() : null;
     return { ...r, notices, days_left: left, notice_state, notice_on };
   });
+  // Household size and sharing flags next to each payer (flags only: the owner decides).
+  const hhOn = householdsOn(PLUS_PUBLIC ? "live" : "off", env);
+  const { households, households_note } = hhOn ? await loadHouseholdAdmin(env) : { households: null };
+  if (households) for (const r of rows) r.household = households[r.user_id] || { size: 1, max: 3, invited: 0, year_people: 0, swaps_used: 0, signins_30d: 0, signed_out_30d: 0, flags: [] };
+  const summary = summarizeMemberships(rows, now);
+  if (households) summary.households_flagged = rows.filter((r) => r.household?.flags.length).length;
   return pj({
-    summary: summarizeMemberships(rows, now),
+    summary,
+    households_on: hhOn, households_note: households_note || null,
     setup: plusSetupCheck(env),
     window: NOTICE_WINDOW, reminder_days: REMINDER_DAYS,
     upcoming: rows.filter((r) => r.days_left >= -7 && r.days_left <= days),
@@ -554,15 +564,26 @@ function redirect(location, headers = {}) {
 // ---------- Sessions ----------
 // One indexed lookup (primary key) per request that carries the cookie;
 // visitors without the cookie cost no reads.
-export async function getPlusSession(request, env) {
+// Household members (src/plus-household.js) get Plus from the payer's membership.
+// Only joined while households are on, so live pages read nothing new until then.
+const HH_COLS = `, hm.id AS h_row_id, hm.owner_user_id AS h_owner_id, ho.email AS h_owner_email,
+            he.status AS h_status, he.source AS h_source, he.current_period_end AS h_period_end`;
+const hhJoins = (col) => `
+       LEFT JOIN plus_household_members hm ON hm.member_user_id = ${col} AND hm.removed_at IS NULL AND hm.joined_at IS NOT NULL
+       LEFT JOIN plus_entitlements he ON he.user_id = hm.owner_user_id
+       LEFT JOIN plus_users ho ON ho.id = hm.owner_user_id`;
+
+// mode: pass it wherever access matters, so a household member counts as one.
+export async function getPlusSession(request, env, mode = null) {
   const token = readCookie(request, PLUS_COOKIE);
   if (!token) return null;
   const hash = await sha256Hex(token);
+  const hh = householdsOn(mode, env);
   const row = await env.DB.prepare(
     `SELECT s.token_hash, s.user_id, s.renewed_at, u.email, u.stripe_customer_id,
-            e.status, e.source, e.current_period_end, e.cancel_at_period_end, e.stripe_subscription_id
+            e.status, e.source, e.current_period_end, e.cancel_at_period_end, e.stripe_subscription_id${hh ? HH_COLS : ""}
        FROM plus_sessions s JOIN plus_users u ON u.id = s.user_id
-       LEFT JOIN plus_entitlements e ON e.user_id = s.user_id
+       LEFT JOIN plus_entitlements e ON e.user_id = s.user_id${hh ? hhJoins("s.user_id") : ""}
       WHERE s.token_hash = ? AND s.expires_at > datetime('now')`
   ).bind(hash).first();
   if (!row) return null;
@@ -576,13 +597,45 @@ export async function getPlusSession(request, env) {
   return { ...row, token, setCookie };
 }
 
-async function createSession(env, userId, request) {
+// With households on, each person keeps at most DEVICES_PER_PERSON sign-ins: the
+// new one stays and the oldest go. Every new sign-in is logged (plus_signins) for
+// the admin churn flag.
+async function createSession(env, userId, request, mode = null) {
   const token = randomToken();
   await env.DB.prepare(
     `INSERT INTO plus_sessions (token_hash, user_id, created_at, renewed_at, expires_at, user_agent)
      VALUES (?, ?, datetime('now'), datetime('now'), datetime('now', ?), ?)`
   ).bind(await sha256Hex(token), userId, `+${SESSION_DAYS} days`, (request.headers.get("User-Agent") || "").slice(0, 200)).run();
+  if (householdsOn(mode, env)) {
+    const out = await env.DB.prepare(
+      `DELETE FROM plus_sessions WHERE user_id = ?1 AND token_hash NOT IN
+         (SELECT token_hash FROM plus_sessions WHERE user_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)`
+    ).bind(userId, DEVICES_PER_PERSON).run();
+    await env.DB.prepare(`INSERT INTO plus_signins (user_id, created_at, signed_out_devices) VALUES (?, datetime('now'), ?)`)
+      .bind(userId, out.meta?.changes || 0).run();
+    await env.DB.prepare(`DELETE FROM plus_signins WHERE user_id = ? AND created_at < datetime('now','-90 days')`).bind(userId).run();
+  }
   return sessionCookie(token);
+}
+
+// A signed-in person's own membership plus, with households on, the payer's
+// membership of the household they're in. Same shape as getPlusSession.
+async function loadUserState(env, userId, mode) {
+  const hh = householdsOn(mode, env);
+  return env.DB.prepare(
+    `SELECT u.id AS user_id, u.email, u.stripe_customer_id, e.status, e.source, e.current_period_end, e.cancel_at_period_end${hh ? HH_COLS : ""}
+       FROM plus_users u LEFT JOIN plus_entitlements e ON e.user_id = u.id${hh ? hhJoins("u.id") : ""}
+      WHERE u.id = ?`
+  ).bind(userId).first();
+}
+
+// "own" (this person pays, or a preview member), "household" (the payer of their
+// household does) or null. Use this, not entitlementActive, to decide access.
+export function plusAccess(sess, { mode, env = {}, nowMs = Date.now() } = {}) {
+  if (entitlementActive(sess, { mode, tester: isTester(env, sess?.email), nowMs })) return "own";
+  if (!sess?.h_owner_id || !householdsOn(mode, env)) return null;
+  const payer = { status: sess.h_status, source: sess.h_source, current_period_end: sess.h_period_end };
+  return entitlementActive(payer, { mode, tester: isTester(env, sess.h_owner_email), nowMs }) ? "household" : null;
 }
 
 async function upsertUser(env, email) {
@@ -595,7 +648,9 @@ function testKey(env) { return /^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY || ""
 
 function mePayload(mode, sess, env) {
   const tester = isTester(env, sess?.email);
-  const plus = entitlementActive(sess, { mode, tester });
+  const access = plusAccess(sess, { mode, env });
+  const shared = access === "household";
+  const plus = !!access;
   const rollout = plusRollout(env, mode);
   const checkout = isPreview(mode) || tester ? (testKey(env) ? "mock_or_stripe" : "mock") : rollout.stage !== "off" ? "stripe" : "unavailable";
   return {
@@ -603,11 +658,15 @@ function mePayload(mode, sess, env) {
     signed_in: !!sess || mode === "preview-plus",
     email: sess?.email || null,
     plus,
-    status: mode === "preview-plus" ? "active" : sess?.status || null,
-    renews: mode === "preview-plus" ? null : sess?.current_period_end || null,
+    status: mode === "preview-plus" ? "active" : shared ? "active" : sess?.status || null,
+    renews: mode === "preview-plus" || shared ? null : sess?.current_period_end || null,
     auto_renew: mode === "preview-plus" ? true : !sess?.cancel_at_period_end,
     terms: RENEWAL_TERMS,
-    source: sess?.source || null,
+    source: shared ? "household" : sess?.source || null,
+    // Households: "owner" pays and manages it, "member" gets Plus from shared_by.
+    households: householdsOn(mode, env),
+    household_role: !householdsOn(mode, env) ? null : shared ? "member" : access === "own" && mode !== "preview-plus" ? "owner" : null,
+    shared_by: shared ? sess.h_owner_email : null,
     checkout,
     rollout
   };
@@ -617,7 +676,7 @@ function mePayload(mode, sess, env) {
 export async function handlePlusMe(request, env, url) {
   const mode = plusMode(url);
   if (!gateOn(mode)) return pj({ mode, gate: false });
-  let sess = mode === "preview-plus" ? null : await getPlusSession(request, env);
+  let sess = mode === "preview-plus" ? null : await getPlusSession(request, env, mode);
   // Back from Stripe: ask Stripe directly instead of waiting for the webhook.
   const cs = url.searchParams.get("checkout");
   let confirm;
@@ -626,10 +685,9 @@ export async function handlePlusMe(request, env, url) {
     confirm = !sess && !claim ? "signed_out" : "pending";
     if (claim && env.STRIPE_SECRET_KEY) {
       try {
-        const r = await claimCheckout(env, cs, claim, request);
+        const r = await claimCheckout(env, cs, claim, request, mode);
         if (r.cookie) {
-          const ent = await env.DB.prepare(`SELECT status, source, current_period_end, cancel_at_period_end FROM plus_entitlements WHERE user_id = ?`).bind(r.user.id).first();
-          const res = pj({ ...mePayload(mode, { ...r.user, ...(ent || {}) }, env), confirm: "ok" }, 200, { "Set-Cookie": r.cookie });
+          const res = pj({ ...mePayload(mode, await loadUserState(env, r.user.id, mode), env), confirm: "ok" }, 200, { "Set-Cookie": r.cookie });
           res.headers.append("Set-Cookie", claimCookie("", 0));
           return res;
         }
@@ -639,7 +697,7 @@ export async function handlePlusMe(request, env, url) {
     if (sess && entitlementActive(sess, { mode, tester: isTester(env, sess.email) })) confirm = "ok";
     else if (sess && env.STRIPE_SECRET_KEY) {
       try {
-        if (await confirmCheckout(env, cs, sess.user_id)) { confirm = "ok"; sess = await getPlusSession(request, env); }
+        if (await confirmCheckout(env, cs, sess.user_id)) { confirm = "ok"; sess = await getPlusSession(request, env, mode); }
       } catch (err) { console.error("[plus] checkout confirm failed", err); }
     }
   }
@@ -689,9 +747,22 @@ export async function handlePlusLogin(request, env, url, sendEmail) {
   return pj({ ok: true, email });
 }
 
-async function consumeLogin(env, row) {
+async function consumeLogin(env, row, mode = null) {
   await env.DB.prepare(`UPDATE plus_login_codes SET used_at = datetime('now') WHERE id = ?`).bind(row.id).run();
-  return upsertUser(env, row.email);
+  const user = await upsertUser(env, row.email);
+  // Signing in with a code or link proves the address, so an open invite to it
+  // joins too (same as pressing Join in the invite email).
+  if (householdsOn(mode, env)) {
+    const inv = await env.DB.prepare(
+      `SELECT id, owner_user_id, email, invite_expires_at FROM plus_household_members
+        WHERE email = ? AND joined_at IS NULL AND removed_at IS NULL AND invite_expires_at > datetime('now') ORDER BY id DESC LIMIT 1`
+    ).bind(user.email).first();
+    if (inv) {
+      try { await joinHousehold(env, user, inv, mode); }
+      catch (err) { console.error("[plus] household join on sign-in failed", err); }
+    }
+  }
+  return user;
 }
 
 export async function handlePlusVerify(request, env, url) {
@@ -711,10 +782,9 @@ export async function handlePlusVerify(request, env, url) {
     await env.DB.prepare(`UPDATE plus_login_codes SET attempts = attempts + 1 WHERE id = ?`).bind(row.id).run();
     return pj({ error: "That code doesn't match. Check the latest email." }, 400);
   }
-  const user = await consumeLogin(env, row);
-  const cookie = await createSession(env, user.id, request);
-  const ent = await env.DB.prepare(`SELECT status, source, current_period_end, cancel_at_period_end FROM plus_entitlements WHERE user_id = ?`).bind(user.id).first();
-  return pj(mePayload(mode, { ...user, ...(ent || {}) }, env), 200, { "Set-Cookie": cookie });
+  const user = await consumeLogin(env, row, mode);
+  const cookie = await createSession(env, user.id, request, mode);
+  return pj(mePayload(mode, await loadUserState(env, user.id, mode), env), 200, { "Set-Cookie": cookie });
 }
 
 // GET shows a button, POST signs in: email link scanners follow GETs and
@@ -734,8 +804,8 @@ export async function handlePlusMagic(request, env, url) {
     return page("Link expired", `<h1>That link has expired</h1><p>Sign-in links work once, for ${CODE_TTL_MIN} minutes. Request a new one from Playroute.</p>
 <a class="btn" href="/?${returnQS(mode)}plus=signin">Back to Playroute</a>`, 400);
   }
-  const user = await consumeLogin(env, row);
-  const cookie = await createSession(env, user.id, request);
+  const user = await consumeLogin(env, row, mode);
+  const cookie = await createSession(env, user.id, request, mode);
   return redirect(`/?${returnQS(mode)}plus=signed-in`, { "Set-Cookie": cookie });
 }
 
@@ -885,7 +955,12 @@ async function payFirst(request, env, url, mode, body, sendEmail) {
     `SELECT u.id, u.stripe_customer_id, e.status FROM plus_users u LEFT JOIN plus_entitlements e ON e.user_id = u.id WHERE u.email = ?`
   ).bind(email).first();
   const realStripe = isPreview(mode) ? testKey(env) && body.kind === "stripe" : true;
-  const hasAccount = !!(known?.stripe_customer_id || known?.status);
+  // Invited to (or already in) a household: they don't pay, they sign in.
+  const inHousehold = householdsOn(mode, env) && !!(await env.DB.prepare(
+    `SELECT 1 AS x FROM plus_household_members WHERE email = ? AND removed_at IS NULL
+        AND (joined_at IS NOT NULL OR invite_expires_at > datetime('now')) LIMIT 1`
+  ).bind(email).first());
+  const hasAccount = !!(known?.stripe_customer_id || known?.status) || inHousehold;
   // Test emails can use the free test checkout, so they must prove who they are too.
   if (hasAccount || isTester(env, email) || !realStripe) {
     const r = await handlePlusLogin(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify({ email }) }), env, url, sendEmail);
@@ -957,22 +1032,22 @@ async function adoptCheckout(env, cs, created = 0) {
   return { state: LIVE_STATUSES.includes(fields.status) ? "ok" : "pending", user: { ...user, stripe_customer_id: customer } };
 }
 
-async function claimCheckout(env, id, cookie, request) {
+async function claimCheckout(env, id, cookie, request, mode = null) {
   const token = cookie.split(".")[0];
   const cs = await stripeApi(env, `checkout/sessions/${encodeURIComponent(id)}`, null, { method: "GET" });
   if (!token || cs.client_reference_id !== CLAIM_PREFIX + await sha256Hex(token)) return { state: "signed_out" };
   if (cs.status !== "complete") return { state: "pending" };
   const r = await adoptCheckout(env, cs);
   if (r.state !== "ok") return r;
-  return { ...r, cookie: await createSession(env, r.user.id, request) };
+  return { ...r, cookie: await createSession(env, r.user.id, request, mode) };
 }
 
 export async function handlePlusCheckout(request, env, url, sendEmail) {
   const mode = plusMode(url);
   if (!gateOn(mode) || mode === "preview-plus") return pj({ error: "Not available" }, 404);
-  const sess = await getPlusSession(request, env);
+  const sess = await getPlusSession(request, env, mode);
   if (!sess) return payFirst(request, env, url, mode, await request.json().catch(() => ({})), sendEmail);
-  if (entitlementActive(sess, { mode, tester: isTester(env, sess.email) })) return pj({ url: `/?${returnQS(mode)}plus=already` });
+  if (plusAccess(sess, { mode, env })) return pj({ url: `/?${returnQS(mode)}plus=already` });
   const body = await request.json().catch(() => ({}));
   const useMock = mockAllowed(mode, env, sess) && (body.kind !== "stripe" || !testKey(env));
   if (useMock) return pj({ url: `/plus/mock-checkout?${returnQS(mode)}`, kind: "mock" });
@@ -1074,8 +1149,9 @@ ${note}<form method="post">
 export async function handlePlusPortal(request, env, url) {
   const mode = plusMode(url);
   if (!gateOn(mode) || mode === "preview-plus") return pj({ error: "Not available" }, 404);
-  const sess = await getPlusSession(request, env);
+  const sess = await getPlusSession(request, env, mode);
   if (!sess) return pj({ error: "Sign in first." }, 401);
+  if (plusAccess(sess, { mode, env }) === "household") return pj({ error: `Billing is managed by ${sess.h_owner_email}, who pays for your household.` }, 403);
   if (sess.source === "mock" || !sess.source) return pj({ url: `/plus/mock-billing?${returnQS(mode)}` });
   try {
     const portal = await stripeApi(env, "billing_portal/sessions", {
@@ -1171,4 +1247,194 @@ async function applyStripeEvent(env, evt) {
     catch (err) { console.error("[plus] newsletter add failed", err); } // never fail the webhook over it
   }
   return {};
+}
+
+// ---------- Households (src/plus-household.js) ----------
+// The payer invites by email; each person signs in with their own emailed link
+// or code. Member access always comes from the payer's membership row.
+
+async function householdRows(env, ownerId) {
+  const { results } = await env.DB.prepare(
+    `SELECT id, owner_user_id, email, member_user_id, invited_at, invite_expires_at, sent_count, last_sent_at, joined_at, removed_at
+       FROM plus_household_members
+      WHERE owner_user_id = ? AND (removed_at IS NULL OR joined_at > datetime('now','-366 days'))
+      ORDER BY id`
+  ).bind(ownerId).all();
+  return results;
+}
+
+// Join one invite. Safe to run twice. States: ok | own (they pay for their own
+// Plus) | elsewhere (already in another household) | payer (the payer's
+// membership isn't active) | full | gone (cancelled, used or expired).
+async function joinHousehold(env, user, inv, mode) {
+  if (!inv || normalizeEmail(inv.email) !== normalizeEmail(user.email) || inv.owner_user_id === user.id) return { state: "gone" };
+  if (memberState(inv) === "joined" && inv.member_user_id === user.id) return { state: "ok" };
+  if (memberState(inv) !== "invited") return { state: "gone" };
+  const me = await loadUserState(env, user.id, mode);
+  if (entitlementActive(me, { mode, tester: isTester(env, user.email) })) return { state: "own" };
+  if (me?.h_owner_id) return { state: me.h_owner_id === inv.owner_user_id ? "ok" : "elsewhere" };
+  const payer = await loadUserState(env, inv.owner_user_id, mode);
+  if (!entitlementActive(payer, { mode, tester: isTester(env, payer?.email) })) return { state: "payer" };
+  const s = householdSummary(await householdRows(env, inv.owner_user_id));
+  if (s.joined.length >= HOUSEHOLD_SEATS) return { state: "full" };
+  const r = await env.DB.prepare(
+    `UPDATE plus_household_members SET member_user_id = ?, joined_at = datetime('now'), invite_token_hash = NULL
+      WHERE id = ? AND joined_at IS NULL AND removed_at IS NULL`
+  ).bind(user.id, inv.id).run();
+  return { state: r.meta?.changes ? "ok" : "gone" };
+}
+
+async function sendInvite(env, url, mode, owner, row, sendEmail) {
+  const token = randomToken(24);
+  await env.DB.prepare(
+    `UPDATE plus_household_members SET invite_token_hash = ?, invite_expires_at = datetime('now', ?), last_sent_at = datetime('now'),
+            sent_count = sent_count + ? WHERE id = ?`
+  ).bind(await sha256Hex(token), `+${INVITE_DAYS} days`, row.fresh ? 0 : 1, row.id).run();
+  const expires = new Date(Date.now() + INVITE_DAYS * DAY_MS).toISOString();
+  const mail = inviteEmail({ ownerEmail: owner.email, joinUrl: `${url.origin}/plus/join?${returnQS(mode)}t=${encodeURIComponent(token)}`, expiresAt: expires });
+  await sendEmail(env, row.email, mail.html, mail.text, mail.subject);
+}
+
+// GET: the signed-in person's household. POST {action}: invite | resend | cancel
+// | remove (payer) and leave (member). Private, never cached.
+export async function handlePlusHousehold(request, env, url, sendEmail) {
+  const mode = plusMode(url);
+  if (!householdsOn(mode, env) || mode === "preview-plus") return pj({ error: "Not available" }, 404);
+  const sess = await getPlusSession(request, env, mode);
+  if (!sess) return pj({ error: "Sign in first." }, 401);
+  const access = plusAccess(sess, { mode, env });
+  const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+  const headers = sess.setCookie ? { "Set-Cookie": sess.setCookie } : {};
+  if (access === "household" || (!access && sess.h_owner_id)) {
+    if (body.action === "leave") {
+      await env.DB.prepare(`UPDATE plus_household_members SET removed_at = datetime('now'), removed_by = 'member' WHERE id = ? AND removed_at IS NULL`).bind(sess.h_row_id).run();
+      return pj({ role: null, left: true }, 200, headers);
+    }
+    if (request.method === "POST") return pj({ error: "Only the person who pays can change the household." }, 403, headers);
+    return pj({ role: "member", owner: sess.h_owner_email, active: access === "household" }, 200, headers);
+  }
+  if (access !== "own") {
+    if (request.method === "POST") return pj({ error: "Join Plus to share it with your household." }, 403, headers);
+    return pj({ role: null }, 200, headers);
+  }
+  const owner = { id: sess.user_id, email: sess.email };
+  const view = async (extra = {}) => pj({ ...householdOwnerView(await householdRows(env, owner.id), owner.email), ...extra }, 200, headers);
+  if (request.method !== "POST") return view();
+
+  const rows = await householdRows(env, owner.id);
+  const row = body.id != null ? rows.find((r) => r.id === Number(body.id)) : null;
+  const fail = (error, status = 400, extra = {}) => pj({ error, ...extra }, status, headers);
+
+  if (body.action === "invite") {
+    const email = normalizeEmail(body.email);
+    if (!email) return fail("Enter a valid email address.");
+    if (email === owner.email) return fail("That's your own email. Add someone else in your household.");
+    const blocked = inviteBlocked(rows, email);
+    if (blocked) return fail(blocked.error, 409, { code: blocked.code, next_change_on: blocked.next_change_on || null });
+    const recent = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM plus_household_members WHERE owner_user_id = ? AND invited_at > datetime('now','-1 day')`
+    ).bind(owner.id).first();
+    if ((recent?.n || 0) >= INVITES_PER_DAY) return fail("That's a lot of invites for one day. Try again tomorrow.", 429);
+    // Someone who pays for their own Plus, or is in another household, can't be
+    // added. One message for both, so this can't be used to look up strangers.
+    const other = await env.DB.prepare(
+      `SELECT u.id, e.status, e.source, e.current_period_end,
+              (SELECT 1 FROM plus_household_members m WHERE m.member_user_id = u.id AND m.removed_at IS NULL AND m.owner_user_id != ?) AS elsewhere
+         FROM plus_users u LEFT JOIN plus_entitlements e ON e.user_id = u.id WHERE u.email = ?`
+    ).bind(owner.id, email).first();
+    if (other && (other.elsewhere || entitlementActive(other, { mode, tester: isTester(env, email) }))) {
+      return fail("That email can't be added to your household. It may already have Plus of its own.", 409, { code: "unavailable" });
+    }
+    const ins = await env.DB.prepare(
+      `INSERT INTO plus_household_members (owner_user_id, email, invited_at, sent_count) VALUES (?, ?, datetime('now'), 1)`
+    ).bind(owner.id, email).run();
+    const id = Number(ins.meta?.last_row_id) || (await env.DB.prepare(`SELECT MAX(id) AS id FROM plus_household_members WHERE owner_user_id = ?`).bind(owner.id).first()).id;
+    try { await sendInvite(env, url, mode, owner, { id, email, fresh: true }, sendEmail); }
+    catch (err) {
+      console.error("[plus] household invite email failed", err);
+      await env.DB.prepare(`DELETE FROM plus_household_members WHERE id = ?`).bind(id).run();
+      return fail("We couldn't send that invite. Check the address and try again.", 502);
+    }
+    return view({ sent: email });
+  }
+  if (!row) return fail("That person isn't in your household anymore.", 404);
+  const state = memberState(row);
+  if (body.action === "resend") {
+    if (state !== "invited" && state !== "expired") return fail("Only an open invite can be sent again.");
+    if (row.last_sent_at && parseDbTime(row.last_sent_at) > Date.now() - RESEND_GAP_MIN * 6e4) return fail("We just sent it. Give it a few minutes, and check spam too.", 429);
+    if (row.sent_count >= RESENDS_MAX) return fail("This invite has been sent several times already. Cancel it and check the address.", 429);
+    if (state === "expired") {
+      const blocked = inviteBlocked(rows, row.email, Date.now(), row.id);
+      if (blocked) return fail(blocked.error, 409, { code: blocked.code, next_change_on: blocked.next_change_on || null });
+    }
+    try { await sendInvite(env, url, mode, owner, row, sendEmail); }
+    catch (err) { console.error("[plus] household resend failed", err); return fail("We couldn't send that invite. Try again in a minute.", 502); }
+    return view({ sent: row.email });
+  }
+  if (body.action === "cancel" || body.action === "remove") {
+    if (state === "removed") return view();
+    if (body.action === "cancel" && state === "joined") return fail("That person already joined. Remove them instead.");
+    await env.DB.prepare(
+      `UPDATE plus_household_members SET removed_at = datetime('now'), removed_by = 'owner', invite_token_hash = NULL WHERE id = ? AND removed_at IS NULL`
+    ).bind(row.id).run();
+    return view({ removed: row.email });
+  }
+  return fail("Unknown action");
+}
+
+// The invite email's "Join" link. GET shows a button and POST joins and signs
+// in (email scanners open links; the token works once, for INVITE_DAYS).
+export async function handlePlusJoin(request, env, url) {
+  const mode = plusMode(url);
+  if (!householdsOn(mode, env)) return page("Not available", `<h1>Not available</h1>`, 404);
+  const qs = returnQS(mode);
+  const t = url.searchParams.get("t") || "";
+  const inv = t ? await env.DB.prepare(
+    `SELECT m.id, m.owner_user_id, m.email, m.member_user_id, m.invite_expires_at, m.joined_at, m.removed_at, o.email AS owner_email
+       FROM plus_household_members m JOIN plus_users o ON o.id = m.owner_user_id WHERE m.invite_token_hash = ?`
+  ).bind(await sha256Hex(t)).first() : null;
+  const expired = () => page("Invite expired", `<h1>This invite has expired</h1><p>Invite links work once, for ${INVITE_DAYS} days. Ask the person who invited you to send a new one from their Playroute account.</p>
+<a class="btn alt" href="/?${qs}plus=signin">Sign in to Playroute</a>`, 400);
+  if (!inv || memberState(inv) !== "invited") return expired();
+  if (request.method !== "POST") {
+    return page("Join a Playroute Plus household", `<h1>Join ${htmlEsc(inv.owner_email)}'s household</h1>
+<p>${htmlEsc(inv.owner_email)} is sharing Playroute Plus with you. You'll see every upcoming family event, not just today and tomorrow. There's nothing to pay.</p>
+<div class="card"><div class="row"><span>Signing in as</span><b>${htmlEsc(inv.email)}</b></div></div>
+<form method="post"><button type="submit">Join household</button></form>
+<p>You'll stay signed in on this device. Later, sign in on up to ${DEVICES_PER_PERSON} devices with a code sent to this address.</p>`);
+  }
+  const user = await upsertUser(env, inv.email);
+  const r = await joinHousehold(env, user, inv, mode);
+  const msg = {
+    own: ["You already have Plus", `<p>${htmlEsc(inv.email)} pays for its own Playroute Plus, so there's nothing to join. Sign in to see your events.</p>`],
+    elsewhere: ["Already in a household", `<p>${htmlEsc(inv.email)} is already part of another Playroute Plus household. Leave that one from your account first, then ask for a new invite.</p>`],
+    payer: ["Not available right now", `<p>${htmlEsc(inv.owner_email)}'s Plus membership isn't active right now, so the household can't be joined.</p>`],
+    full: ["This household is full", `<p>${htmlEsc(inv.owner_email)}'s household already has 3 people. Ask them to make room.</p>`]
+  }[r.state];
+  if (r.state === "gone") return expired();
+  // The link proved the address, so it signs in either way.
+  const cookie = await createSession(env, user.id, request, mode);
+  if (msg) return page(msg[0], `<h1>${msg[0]}</h1>${msg[1]}<a class="btn" href="/?${qs}plus=account">Open Playroute</a>`, 200, { "Set-Cookie": cookie });
+  return redirect(`/?${qs}plus=joined`, { "Set-Cookie": cookie });
+}
+
+// Admin: household size and flags per payer, keyed by user_id. Null (with the
+// reason) if the household tables aren't there yet, so renewals still load.
+export async function loadHouseholdAdmin(env) {
+  try {
+    const { results: rows } = await env.DB.prepare(
+      `SELECT id, owner_user_id, email, member_user_id, invited_at, invite_expires_at, joined_at, removed_at
+         FROM plus_household_members WHERE removed_at IS NULL OR joined_at > datetime('now','-366 days')`
+    ).all();
+    const { results: signins } = await env.DB.prepare(
+      `SELECT COALESCE(hm.owner_user_id, s.user_id) AS owner, COUNT(*) AS n, SUM(s.signed_out_devices) AS signed_out
+         FROM plus_signins s
+         LEFT JOIN plus_household_members hm ON hm.member_user_id = s.user_id AND hm.removed_at IS NULL AND hm.joined_at IS NOT NULL
+        WHERE s.created_at > datetime('now','-30 days') GROUP BY COALESCE(hm.owner_user_id, s.user_id)`
+    ).all();
+    return { households: householdAdmin(rows, signins) };
+  } catch (err) {
+    if (/no such table/i.test(String(err.message))) return { households: null, households_note: "Run migrations/2027-01-02-plus-households.sql to see households." };
+    throw err;
+  }
 }

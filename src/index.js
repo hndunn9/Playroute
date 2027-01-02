@@ -30,7 +30,7 @@ import { eventMinutes } from "./event-length.js";
 import { DAY_PAGE_HORIZON, pickDayPage, eventsBetween, rollNotice, dayParts, countByCity } from "./day-pages.js";
 import { NEWSLETTER_TESTS_PAUSED } from "./newsletter-agent.js";
 import { sendOwnerAlerts } from "./plus-owner-alerts.js";
-import { handleAdminPlusCheckouts, PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals } from "./plus.js";
+import { handleAdminPlusCheckouts, PLUS_FREE_DAYS, plusLockedByArea, serverGates, plusMode, gateOn,splitFreeWindow, getPlusSession, entitlementActive, isTester, handlePlusMe, handlePlusLogin, handlePlusVerify, handlePlusMagic, handlePlusLogout, handlePlusCheckout, handleMockCheckout, handlePlusPortal, handleMockBilling, handleStripeWebhook, runPlusRenewalNotices, handlePlusCancelLink, handleAdminPlusRenewals, plusAccess, handlePlusHousehold, handlePlusJoin } from "./plus.js";
 import { digestOfferHtml, digestOfferText, plusSoonActive } from "./newsletter-offer.js";
 import { digestPlusNoticeHtml, digestPlusNoticeText, handlePlusFeedback, handleAdminPlusFeedback, handlePlusStep, recordPlusStep } from "./plus-notice.js";
 import { adminGate } from "./admin-auth.js";
@@ -4528,8 +4528,8 @@ async function handlePlusEvents(request, env, url) {
   const mode = plusMode(url);
   const priv = { "Cache-Control": "private, no-store" };
   if (!gateOn(mode)) return Response.json({ error: "Not available" }, { status: 404, headers: priv });
-  const sess = mode === "preview-plus" ? null : await getPlusSession(request, env);
-  if (!entitlementActive(sess, { mode, tester: isTester(env, sess?.email) })) {
+  const sess = mode === "preview-plus" ? null : await getPlusSession(request, env, mode);
+  if (!plusAccess(sess, { mode, env })) { // the payer, or someone in their household
     return Response.json({ error: "Plus membership required" }, { status: 403, headers: priv });
   }
   const { list } = await computeEventList(env, url, 90);
@@ -8177,6 +8177,8 @@ const worker = {
         if (res.ok) ctx.waitUntil(sendOwnerAlerts(env, sendDigestEmail).catch((err) => console.error("[plus] owner alerts failed", err)));
         return res;
       }
+      if (url.pathname === "/api/plus/household" && ["GET", "POST"].includes(request.method)) return await handlePlusHousehold(request, env, url, sendDigestEmail);
+      if (url.pathname === "/plus/join") return await handlePlusJoin(request, env, url);
       if (url.pathname === "/plus/magic") return await handlePlusMagic(request, env, url);
       if (url.pathname === "/plus/mock-checkout") return await handleMockCheckout(request, env, url);
       if (url.pathname === "/plus/mock-billing") return await handleMockBilling(request, env, url);

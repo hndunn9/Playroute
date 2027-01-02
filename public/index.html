@@ -811,6 +811,18 @@ main{
 .plus-why{display:flex;flex-direction:column;gap:14px;margin-top:4px;}
 .plus-list{margin:6px 0 0;padding-left:18px;font-size:13.5px;line-height:1.55;color:var(--ink-soft);}
 .plus-h{font-size:14px;font-weight:700;color:var(--ink);margin:0;}
+/* Household (shared membership) in the account sheet */
+.plus-hh{margin-top:18px;}
+.plus-hh-list{list-style:none;margin:8px 0 0;padding:0;border-top:1px solid var(--fog);}
+.plus-hh-list li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;padding:9px 0;border-bottom:1px solid var(--fog);font-size:13px;color:var(--ink);}
+.plus-hh-who{min-width:0;overflow-wrap:anywhere;}
+.plus-hh-who small{display:block;font-size:11.5px;color:var(--ink-soft);}
+.plus-hh-acts{display:flex;gap:12px;}
+.plus-hh-acts .plus-later{min-height:32px;padding:6px 0;}
+.plus-hh-acts .plus-later.danger{color:var(--ember);}
+.plus-hh .plus-form{margin-top:10px;}
+.plus-hh-add{display:flex;justify-content:space-between;gap:8px;margin-top:14px;font-size:13px;}
+.plus-hh-add span{color:var(--ink-soft);}
 .plus-fb{border-top:1px solid var(--fog);margin-top:18px;padding-top:16px;}
 .plus-choices{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px;}
 .plus-choice{font:inherit;font-size:13px;min-height:40px;padding:0 14px;border-radius:100px;border:1px solid var(--fog);background:var(--cream);color:var(--ink);cursor:pointer;}
@@ -3548,19 +3560,25 @@ function renderPlusStep(step, msg, isErr){
   } else if(step==="account"){
     title.textContent = "Playroute Plus";
     const s = plusState || {};
-    const status = s.plus ? (s.status==="past_due" ? "Payment failed" : s.auto_renew===false ? "Active until it ends" : "Active") : (s.status ? s.status.replace(/_/g," ") : "Not a member");
+    const member = s.household_role==="member";
+    const status = member ? "Active, shared" : s.plus ? (s.status==="past_due" ? "Payment failed" : s.auto_renew===false ? "Active until it ends" : "Active") : (s.status ? s.status.replace(/_/g," ") : "Not a member");
     html = `<div class="plus-status" style="margin-top:0">
         <div><span>Account</span><b>${escapeHtml(s.email || (plusPreview()==="plus"?"Preview member":"Signed out"))}</b></div>
         <div><span>Status</span><b>${escapeHtml(status)}</b></div>
+        ${member?`<div><span>Shared by</span><b>${escapeHtml(s.shared_by||"")}</b></div>`:""}
         ${s.renews?`<div><span>${s.auto_renew===false?"Ends":"Renews"}</span><b>${escapeHtml(new Date(s.renews).toLocaleDateString("en-US",{timeZone:"America/Denver",month:"long",day:"numeric",year:"numeric"}))}</b></div>`:""}
-        ${s.plus?`<div><span>Auto-renewal</span><b>${s.auto_renew===false?"Off":"On"}</b></div>`:""}
+        ${s.plus && !member?`<div><span>Auto-renewal</span><b>${s.auto_renew===false?"Off":"On"}</b></div>`:""}
       </div>${note}
       ${plusPreview()==="plus" ? `<p class="plus-fine">Member preview. Switch to Real sign-up in the bar above to try billing.</p>`
-        : s.plus ? `<button type="button" class="plus-go" onclick="plusManage()">${s.status==="past_due"?"Update card":"Manage or cancel"}</button>`
+        : member ? `<p class="plus-fine">${escapeHtml(s.shared_by||"The person who pays")} pays for Plus and manages billing. You can be signed in on up to 3 devices.</p>
+          <div class="plus-actions"><button type="button" class="plus-later" id="plusLeaveBtn" onclick="plusLeaveHousehold(this)">Leave this household</button></div>`
+        : s.plus ? `<button type="button" class="plus-go" onclick="plusManage()">${s.status==="past_due"?"Update card":"Manage or cancel"}</button>
+          ${s.household_role==="owner"?`<div class="plus-hh" id="plusHousehold" aria-live="polite"><p class="plus-fine">Loading your household…</p></div>`:""}`
         : `<button type="button" class="plus-go" onclick="renderPlusStep('${s.signed_in?"checkout":"pitch"}')">Join Plus</button>`}
       ${s.signed_in && plusPreview()!=="plus" ? `<div class="plus-actions"><button type="button" class="plus-later" onclick="plusSignOut()">Sign out of this device</button></div>` : ""}`;
   }
   body.innerHTML = html;
+  if(step==="account" && document.getElementById("plusHousehold")) loadPlusHousehold();
   const target = focusSel ? body.querySelector(focusSel) : title;
   setTimeout(()=>{ try{ target && target.focus(); }catch(e){} }, 60);
   if(msg) plusSay(msg);
@@ -3618,6 +3636,63 @@ async function plusCheckout(kind){
 }
 async function plusManage(){
   try{ const d = await plusPost("/api/plus/portal"); plusGa("plus_manage"); location.href = d.url; }
+  catch(err){ renderPlusStep("account", err.message, true); }
+}
+// ── Household: the payer shares Plus with up to 2 more people (src/plus-household.js) ──
+let plusHh = null; // last /api/plus/household view
+async function loadPlusHousehold(msg, isErr){
+  const box = document.getElementById("plusHousehold"); if(!box) return;
+  try{
+    const r = await fetch(`${API_BASE}/api/plus/household${plusApiQS()}`, {credentials:"same-origin"});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error || "Couldn't load your household.");
+    plusHh = d; renderPlusHousehold(msg, isErr);
+  }catch(e){ box.innerHTML = `<p class="plus-msg err" role="alert">${escapeHtml(/fetch|network|load/i.test(e.message) ? "Couldn't load your household. Check your connection." : e.message)}</p>`; }
+}
+function plusHhDate(iso){ const d = new Date(iso && !/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso.replace(" ","T")+"Z" : iso); return isNaN(d) ? "" : d.toLocaleDateString("en-US",{timeZone:"America/Denver",month:"short",day:"numeric"}); }
+function renderPlusHousehold(msg, isErr){
+  const box = document.getElementById("plusHousehold"); const d = plusHh; if(!box || !d || d.role!=="owner") return;
+  const row = (who, sub, acts)=>`<li><span class="plus-hh-who">${escapeHtml(who)}<small>${escapeHtml(sub)}</small></span>${acts?`<span class="plus-hh-acts">${acts}</span>`:""}</li>`;
+  const btn = (label, action, id, cls)=>`<button type="button" class="plus-later${cls?" "+cls:""}" onclick="plusHousehold(this,'${action}',${Number(id)})">${label}</button>`;
+  const people = d.members.map(m=> m.state==="joined"
+      ? row(m.email, `Joined ${plusHhDate(m.joined_at)}`, btn("Remove","remove",m.id,"danger"))
+      : row(m.email, m.state==="invited" ? `Invite sent · expires ${plusHhDate(m.expires_at)}` : "Invite expired", btn("Resend","resend",m.id)+btn("Cancel","cancel",m.id))).join("");
+  const sw = d.swaps || {};
+  const full = d.spots_left<=0, noSwaps = !full && sw.left===0;
+  const add = full ? `<p class="plus-fine">Your household is full. Remove someone to add someone new.</p>`
+    : noSwaps ? `<p class="plus-fine">You've changed your household as often as a year allows.${sw.next_change_on?` You can add someone new from ${escapeHtml(plusHhDate(sw.next_change_on))}.`:""} Reply to any Playroute email if you need help.</p>`
+    : `<div class="plus-hh-add"><label class="plus-h" for="plusHhEmail">Add to household</label><span>${d.spots_left} spot${d.spots_left===1?"":"s"} left</span></div>
+      <form class="plus-form" onsubmit="event.preventDefault();plusHousehold(this.querySelector('button'),'invite')">
+        <input id="plusHhEmail" type="email" placeholder="their@email.com" aria-label="Their email address" autocomplete="off" required>
+        <button type="submit">Send invite</button>
+      </form>`;
+  box.innerHTML = `<h3 class="plus-h">Your household · ${d.size} of ${d.max}</h3>
+    <ul class="plus-hh-list">${row((plusState&&plusState.email)||d.owner, "You · pays for Plus", "")}${people}</ul>
+    ${add}${msg?`<p class="plus-msg${isErr?" err":""}" role="${isErr?"alert":"status"}">${escapeHtml(msg)}</p>`:""}
+    <p class="plus-fine">Everyone signs in with their own email, no shared password, on up to ${d.devices||3} devices each. Invites last ${d.invite_days||7} days. You can swap people out ${sw.per_year||2} times a year.</p>`;
+}
+// Remove and Cancel ask for a second tap, so a slip doesn't drop someone.
+async function plusHousehold(btn, action, id){
+  if((action==="remove" || action==="cancel") && btn && !btn.dataset.sure){
+    btn.dataset.sure = "1"; btn.textContent = action==="remove" ? "Tap again to remove" : "Tap again to cancel";
+    setTimeout(()=>{ if(btn.isConnected && btn.dataset.sure){ delete btn.dataset.sure; btn.textContent = action==="remove" ? "Remove" : "Cancel"; } }, 4000);
+    return;
+  }
+  const payload = {action};
+  if(id!=null) payload.id = id;
+  if(action==="invite") payload.email = (document.getElementById("plusHhEmail")||{}).value || "";
+  if(btn) btn.disabled = true;
+  try{
+    plusHh = await plusPost("/api/plus/household", payload);
+    plusGa("plus_household",{action});
+    const done = {invite:`Invite sent to ${plusHh.sent}.`, resend:`Invite sent again to ${plusHh.sent}.`, cancel:"Invite cancelled.", remove:`${plusHh.removed} is no longer in your household.`}[action];
+    renderPlusHousehold(done);
+  }catch(err){ renderPlusHousehold(err.message, true); }
+}
+async function plusLeaveHousehold(btn){
+  if(!btn.dataset.sure){ btn.dataset.sure = "1"; btn.textContent = "Tap again to leave. You'll lose Plus."; return; }
+  btn.disabled = true;
+  try{ await plusPost("/api/plus/household", {action:"leave"}); plusGa("plus_household",{action:"leave"}); await plusRefreshFeed(); renderPlusStep("account","You left the household."); }
   catch(err){ renderPlusStep("account", err.message, true); }
 }
 async function plusSignOut(){
@@ -3683,6 +3758,7 @@ function handlePlusReturn(){
   }
   else if(r==="canceled") { const st = plusState && plusState.signed_in ? "checkout" : "pitch"; openPlusSheet(st,"return"); renderPlusStep(st,"Checkout canceled. You weren't charged."); }
   else if(r==="signed-in") openPlusSheet(plusIsMember()?"account":"checkout","return");
+  else if(r==="joined"){ plusGa("plus_household",{action:"joined"}); openPlusSheet("account","return"); renderPlusStep("account", plusIsMember() ? "You're in. Every upcoming event is in your feed now." : "You're signed in, but the household's Plus isn't active right now."); }
   else if(r==="signin") openPlusSheet("email","return");
   else if(r==="join") openPlusSheet(plusIsMember() ? "account" : plusState && plusState.signed_in ? "checkout" : "pitch","link");
   else openPlusSheet("account","return");
